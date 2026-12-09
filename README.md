@@ -26,7 +26,7 @@ The session cookie is read from `$AOC_SESSION`, else from
 
 ```sh
 mach build .
-./out/linux-x86_64/debug/bin/aoc <command> [options]
+mach run . -- <command> [options]
 ```
 
 | command  | does                                                    |
