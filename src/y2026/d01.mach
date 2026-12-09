@@ -1,28 +1,129 @@
 use aoc.registrar.Answer;
 use aoc.util;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
 use std.types.string.str;
 use std.types.view.View;
 
+# ids are three digits at most
+val MAX_ID: usize = 1000;
+
+# count how often each id appears
+# ---
+# input:  the puzzle input
+# counts: receives the count of each id, zeroed by the caller
+# ret:    false when an id is too large to count
+fun tally(input: View, counts: *[MAX_ID]u32) bool {
+    var rest: View = input;
+    var line: View;
+    for (util.next_line(?rest, ?line)) {
+        if (line.len == 0) { cnt; }
+
+        val id: i64 = util.int(line);
+
+        if (id < 0 || id >= MAX_ID) { ret false; }
+
+        counts[0][id] = counts[0][id] + 1;
+    }
+
+    ret true;
+}
+
+# the id with the highest count
+fun most(counts: *[MAX_ID]u32) usize {
+    var best: usize = 0;
+    var id:   usize = 1;
+    for (id < MAX_ID) {
+        if (counts[0][id] > counts[0][best]) { best = id; }
+        id = id + 1;
+    }
+
+    ret best;
+}
+
+# the id with the lowest count, ignoring those that never appear
+fun least(counts: *[MAX_ID]u32) usize {
+    var best: usize = 0;
+    var id:   usize = 1;
+    for (id < MAX_ID) {
+        val n: u32 = counts[0][id];
+        # best starts at id 0, which never appears, so the first id seen wins
+        if (n != 0 && (counts[0][best] == 0 || n < counts[0][best])) { best = id; }
+        id = id + 1;
+    }
+
+    ret best;
+}
+
+# the product of the three ids that appear most often
 pub fun part1(input: View) Answer {
-    ret Answer.none{};
+    var counts: [MAX_ID]u32;
+    if (!tally(input, ?counts)) { ret Answer.none{}; }
+
+    var product: i64 = 1;
+    var picked:  u8  = 0;
+    for (picked < 3) {
+        val id: usize = most(?counts);
+        product    = product * id::i64;
+        counts[id] = 0;
+        picked     = picked + 1;
+    }
+
+    ret Answer.int{product};
 }
 
+# the product of the three ids that appear least often
 pub fun part2(input: View) Answer {
-    ret Answer.none{};
+    var counts: [MAX_ID]u32;
+    if (!tally(input, ?counts)) { ret Answer.none{}; }
+
+    var product: i64 = 1;
+    var picked:  u8  = 0;
+    for (picked < 3) {
+        val id: usize = least(?counts);
+        product    = product * id::i64;
+        counts[id] = 0;
+        picked     = picked + 1;
+    }
+
+    ret Answer.int{product};
 }
 
-# the puzzle's example, checked by the tests below
 #[testing]
 val EXAMPLE: str =
-    \\
+    \\57
+    \\57
+    \\55
+    \\57
+    \\76
+    \\78
+    \\57
+    \\45
+    \\43
+    \\78
+    \\43
+    \\76
+    \\43
+    \\78
+    \\57
+    \\45
+    \\57
+    \\76
+    \\43
+    \\43
+    \\76
 ;
 
-test part1 {
+test p01 {
     val a: Answer = part1(util.view(EXAMPLE));
-    if (!sel a.none) { ret 1; }
+    if (!sel a.int)      { ret 1; }
+    if (a.int != 186276) { ret 2; }
 }
 
-test part2 {
+test p02 {
     val a: Answer = part2(util.view(EXAMPLE));
-    if (!sel a.none) { ret 1; }
+    if (!sel a.int)      { ret 1; }
+    if (a.int != 193050) { ret 2; }
 }
