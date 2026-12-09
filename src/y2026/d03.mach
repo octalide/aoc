@@ -1,0 +1,211 @@
+use aoc.registrar.Answer;
+use aoc.util;
+use std.print;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.string.str;
+use std.types.view.View;
+
+val TREE: u8 = '#';
+
+rec Pos {
+    x: u64;
+    y: u64;
+}
+
+fun is_tree(pos: Pos, grid: *util.Grid) bool {
+    if (!util.in_bounds(grid, pos.x::i64, pos.y::i64)) { ret false; }
+    ret util.at(grid, pos.x::i64, pos.y::i64) == TREE;
+}
+
+pub fun part1(input: View) Answer {
+    var grid: util.Grid = util.grid(input);
+
+    var count: u64 = 0;
+
+    var pos: Pos;
+    for (pos.y < grid.h) {
+        fin { pos.y = pos.y + 1; }
+
+        pos.x = 0;  # reset pos.x every row
+        for (pos.x < grid.w) {
+            fin { pos.x = pos.x + 1; }
+
+            # can only get a square if current pos is a tree
+            if (is_tree(pos, ?grid)) {
+                var ur: Pos = pos;
+                var lr: Pos = pos;
+                var ll: Pos = pos;
+
+                # check that the ll corner is in bounds
+                for (util.in_bounds(?grid, ll.x::i64, ll.y::i64)) {
+                    ur.x = ur.x + 1;
+                    ll.y = ll.y + 1;
+                    lr.x = lr.x + 1;
+                    lr.y = lr.y + 1;
+
+                    val ul_t: bool = is_tree(pos, ?grid);
+                    val ur_t: bool = is_tree(ur, ?grid);
+                    val lr_t: bool = is_tree(lr, ?grid);
+                    val ll_t: bool = is_tree(ll, ?grid);
+
+                    if (ul_t && ur_t && lr_t && ll_t) { count = count + 1; }
+                }
+            }
+        }
+    }
+
+    print.printf("count: {}\n", count);
+
+    ret Answer.uint{count};
+}
+
+pub fun part2(input: View) Answer {
+    ret Answer.none{};
+}
+
+# the puzzle's examples, one square count each
+#[testing]
+val EX0: str =
+    \\#...#
+    \\.....
+    \\.....
+    \\.....
+    \\#...#
+;
+
+#[testing]
+val EX1: str =
+    \\.#..#
+    \\.....
+    \\.....
+    \\.#..#
+    \\.....
+;
+
+#[testing]
+val EX2: str =
+    \\.....
+    \\.....
+    \\.##..
+    \\.##..
+    \\.....
+;
+
+#[testing]
+val EX3: str =
+    \\#.###
+    \\.##.#
+    \\##.##
+    \\.#.#.
+    \\.##.#
+;
+
+#[testing]
+val EX4: str =
+    \\#..#
+    \\.##.
+    \\.##.
+    \\#..#
+;
+
+#[testing]
+val EX5: str =
+    \\#...#
+    \\.....
+    \\..#.#
+    \\.....
+    \\#.#.#
+;
+
+#[testing]
+val EX6: str =
+    \\#...#..
+    \\.......
+    \\..#...#
+    \\.......
+    \\#...#..
+    \\.......
+    \\..#...#
+;
+
+#[testing]
+val EX7: str =
+    \\.##..
+    \\.##.#
+    \\.....
+    \\#.##.
+    \\..##.
+;
+
+#[testing]
+val EX8: str =
+    \\#.#.#
+    \\.....
+    \\#.#.#
+    \\.....
+    \\#.#.#
+;
+
+#[testing]
+val EX9: str =
+    \\#####
+    \\#####
+    \\#####
+    \\#####
+    \\#####
+;
+
+#[testing]
+rec set {
+    input: str;
+    want:  u64;
+}
+
+#[testing]
+val EXAMPLES_P1: [_]set = [_]set{
+    set{input: EX0, want: 1},
+    set{input: EX1, want: 1},
+    set{input: EX2, want: 1},
+    set{input: EX3, want: 1},
+    set{input: EX4, want: 2},
+    set{input: EX5, want: 2},
+    set{input: EX6, want: 2},
+    set{input: EX7, want: 2},
+    set{input: EX8, want: 5},
+    set{input: EX9, want: 30}
+};
+
+# count the examples whose answer is missing or wrong
+test p01 {
+    var failed: i32 = 0;
+    var i:      i32 = 0;
+
+    $each e in EXAMPLES_P1 {
+        val a: Answer = part1(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) {
+                print.printf("example {}: got {} want {}\n", i, a.uint, e.want);
+                failed = failed + 1;
+            }
+        }
+        or (sel a.int) {
+            if (a.int != e.want::i64) {
+                print.printf("example {}: got {} want {}\n", i, a.int, e.want);
+                failed = failed + 1;
+            }
+        }
+        or {
+            print.printf("example {}: no answer, want {}\n", i, e.want);
+            failed = failed + 1;
+        }
+
+        i = i + 1;
+    }
+
+    ret failed;
+}
+
+test p02 {
+    ret 1;
+}
