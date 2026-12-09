@@ -9,13 +9,13 @@ use std.types.view.View;
 val TREE: u8 = '#';
 
 rec Pos {
-    x: u64;
-    y: u64;
+    x: i64;
+    y: i64;
 }
 
 fun is_tree(pos: Pos, grid: *util.Grid) bool {
-    if (!util.in_bounds(grid, pos.x::i64, pos.y::i64)) { ret false; }
-    ret util.at(grid, pos.x::i64, pos.y::i64) == TREE;
+    if (!util.in_bounds(grid, pos.x, pos.y)) { ret false; }
+    ret util.at(grid, pos.x, pos.y) == TREE;
 }
 
 pub fun part1(input: View) Answer {
@@ -38,7 +38,7 @@ pub fun part1(input: View) Answer {
                 var ll: Pos = pos;
 
                 # check that the ll corner is in bounds
-                for (util.in_bounds(?grid, ll.x::i64, ll.y::i64)) {
+                for (util.in_bounds(?grid, ll.x, ll.y)) {
                     ur.x = ur.x + 1;
                     ll.y = ll.y + 1;
                     lr.x = lr.x + 1;
