@@ -29,9 +29,11 @@ use std.print;
 use std.runtime;
 
 use y2026_01: aoc.y2026.d01;
+use y2026_02: aoc.y2026.d02;
 
 val DAYS: [_]Day = [_]Day{
     Day{year: 2026, day: 1, part1: y2026_01.part1, part2: y2026_01.part2},
+    Day{year: 2026, day: 2, part1: y2026_02.part1, part2: y2026_02.part2},
 };
 
 val TABLE: Slice[Day] = Slice[Day]{data: ?DAYS[0], size: $length_of(DAYS)};

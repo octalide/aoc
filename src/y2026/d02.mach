@@ -1,0 +1,147 @@
+use aoc.registrar.Answer;
+use aoc.util;
+use std.math;
+use std.print;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+fun encode(c: u8) u8 {
+    if (c == 'r')  { ret 0; }
+    or (c == 'o')  { ret 1; }
+    or (c == 'y')  { ret 2; }
+    or (c == 'g')  { ret 3; }
+    or (c == 'b')  { ret 4; }
+    or (c == 'v')  { ret 5; }
+    or (c == '\n') { ret 254; }
+    or             { ret 255; }
+}
+
+pub fun part1(input: View) Answer {
+    var steps: u64 = 0;
+
+    var ip: usize = 0;
+    for (ip < input.len) {
+        val ins: u8 = encode(input.data[ip]);
+        ip = ip + 1;
+
+        if (ins == 254) { cnt; }
+        if (ins == 255) { ret Answer.none{}; }
+
+        val pos: u8 = (steps % 6)::u8;
+        var mv:  u8 = (ins + 6 - pos) % 6;
+        if (mv == 0) { mv = 6; }
+
+        steps = steps + mv::u64;
+    }
+
+    ret Answer.uint{steps};
+}
+
+pub fun part2(input: View) Answer {
+    var dist: u64 = 0;
+
+    var available: [6]u64;
+
+    # count available moves
+    var i: usize = 0;
+    for (i < input.len) {
+        val e: u8 = encode(input.data[i]);
+        i = i + 1;
+
+        if (e == 254) { cnt; }
+        if (e == 255) { ret Answer.none{}; }
+
+        available[e] = available[e] + 1;
+    }
+
+    var pos: usize = 0;  # color the robot stands on
+
+    # one move per instruction until none are left
+    for {
+        # first color in preference order that is still available
+        var pick: usize = 6;
+        var k:    usize = 0;
+        for (k < 6) {
+            val c: usize = (pos + 6 - k) % 6;
+            if (available[c] > 0) {
+                pick = c;
+                brk;
+            }
+            k = k + 1;
+        }
+
+        if (pick == 6) { brk; }
+
+        var mv: u64 = ((pick + 6 - pos) % 6)::u64;
+        if (mv == 0) { mv = 6; }
+
+        dist            = dist + mv;
+        available[pick] = available[pick] - 1;
+        pos             = pick;
+    }
+
+    ret Answer.uint{dist};
+}
+
+#[testing]
+rec set {
+    input: str;
+    want:  u64;
+}
+
+#[testing]
+val EXAMPLES_P1: [_]set = [_]set{
+    set{input: "obbvb", want: 16},
+    set{input: "roygbv", want: 11},
+    set{input: "vbgyor", want: 30},
+    set{input: "vvvvvv", want: 35}
+};
+
+test p01 {
+    var status: i32 = 0;
+    var i:      i32 = 0;
+
+    $each e in EXAMPLES_P1 {
+        print.printf("test {}: input: {} want: {}\n", i, e.input, e.want);
+        val a: Answer = part1(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) { status = 1 + i; }
+        }
+        or { status = 2 + i; }
+
+        print.println("");
+
+        i = i + 1;
+    }
+
+    ret status;
+}
+
+#[testing]
+val EXAMPLES_P2: [_]set = [_]set{
+    set{input: "rybryb", want: 32},
+    set{input: "vrvbvg", want: 33},
+    set{input: "groovyyoyo", want: 55},
+    set{input: "roygbvroygbvroygbv", want: 103}
+};
+
+test p02 {
+    var status: i32 = 0;
+    var i:      i32 = 0;
+
+    $each e in EXAMPLES_P2 {
+        print.printf("test {}: input: {} want: {}\n", i, e.input, e.want);
+        val a: Answer = part2(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) { status = 1 + i; }
+        }
+        or { status = 2 + i; }
+
+        print.println("");
+
+        i = i + 1;
+    }
+
+    ret status;
+}
