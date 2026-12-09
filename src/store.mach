@@ -1,0 +1,182 @@
+# what lasts between runs: puzzle inputs, accepted answers and the session
+#
+# everything sits under input/, which git ignores: input/2026/d01.txt is a
+# day's puzzle input and input/2026/d01.part1 the answer the site accepted for
+# its first part. the session cookie is $AOC_SESSION, else the contents of
+# ~/.config/aoc/session.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.error.err;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.string.OwnedString;
+use std.types.string.str;
+use std.types.view.View;
+
+use aoc.util;
+use allo: std.allocator;
+use std.filesystem;
+use std.filesystem.FsError;
+use std.format;
+use std.format.FormatError;
+use std.process.env;
+use std.process.env.EnvError;
+use std.text.string.str_dup_range;
+
+val INPUT:   str = "input/{}/d{:02}.txt";
+val ANSWER:  str = "input/{}/d{:02}.part{}";
+val YEAR:    str = "input/{}";
+val SESSION: str = "{}/.config/aoc/session";
+
+val FILE_MODE: i32 = 0o644;
+val DIR_MODE:  i32 = 0o755;
+
+# a day's puzzle input
+# ---
+# a:    allocator for the input, which the caller keeps
+# year: the event year
+# day:  the puzzle day
+# ret:  the input, or none when it was never saved
+pub fun input(a: *allo.Allocator, year: u16, day: u8) opt[View] {
+    ret read(a, path(a, INPUT, year, day));
+}
+
+# save a day's puzzle input
+# ---
+# a:     allocator for the paths
+# year:  the event year
+# day:   the puzzle day
+# input: the input
+# ret:   false when it could not be written
+pub fun save_input(a: *allo.Allocator, year: u16, day: u8, input: View) bool {
+    ret write(a, year, path(a, INPUT, year, day), input);
+}
+
+# whether the site accepted an answer for a part
+# ---
+# a:    allocator for the path
+# year: the event year
+# day:  the puzzle day
+# part: 1 or 2
+# ret:  an accepted answer is saved
+pub fun solved(a: *allo.Allocator, year: u16, day: u8, part: u8) bool {
+    val got: opt[View] = read(a, path(a, ANSWER, year, day, part));
+    ret sel got.some;
+}
+
+# save the answer the site accepted for a part
+# ---
+# a:      allocator for the paths
+# year:   the event year
+# day:    the puzzle day
+# part:   1 or 2
+# answer: the accepted answer
+# ret:    false when it could not be written
+pub fun save_solved(a: *allo.Allocator, year: u16, day: u8, part: u8, answer: str) bool {
+    ret write(a, year, path(a, ANSWER, year, day, part), util.view(answer));
+}
+
+# the session cookie
+# ---
+# a:   allocator for the cookie
+# ret: the cookie, or nil when neither source has one
+pub fun session(a: *allo.Allocator) str {
+    val from_env: str = variable(a, "AOC_SESSION");
+    if (from_env != nil) { ret cookie(a, util.view(from_env)); }
+
+    val home: str = variable(a, "HOME");
+    if (home == nil) { ret nil; }
+
+    val file: opt[View] = read(a, path(a, SESSION, home));
+    if (!sel file.some) { ret nil; }
+
+    ret cookie(a, file.some);
+}
+
+# an environment variable
+# ---
+# a:    allocator for the value
+# name: the variable
+# ret:  its value, or nil when it is unset or unreadable
+fun variable(a: *allo.Allocator, name: str) str {
+    val got: res[opt[OwnedString], EnvError] = env.value(a, name);
+    if (sel got.err) { ret nil; }
+
+    val value: opt[OwnedString] = got.ok;
+    if (!sel value.some) { ret nil; }
+
+    ret value.some.data;
+}
+
+# a cookie from text that may carry surrounding whitespace
+# ---
+# a:   allocator for the cookie
+# raw: the text
+# ret: the trimmed cookie, or nil when nothing is left
+fun cookie(a: *allo.Allocator, raw: View) str {
+    val v: View = util.trim(raw);
+    if (v.len == 0) { ret nil; }
+
+    val dup: res[str, allo.Error] = str_dup_range(a, v.data, 0, v.len);
+    if (sel dup.err) { ret nil; }
+
+    ret dup.ok;
+}
+
+# a path from a pattern and its holes
+# ---
+# a:   allocator for the path
+# fmt: the pattern
+# va:  what fills its holes
+# ret: the path, or nil when the allocator refuses
+fun path(a: *allo.Allocator, fmt: str, va: ...) str {
+    val r: res[str, FormatError] = format.sprint(a, fmt, va...);
+    if (sel r.err) { ret nil; }
+
+    ret r.ok;
+}
+
+# a whole file
+# ---
+# a:    allocator for the contents
+# name: the path, or nil
+# ret:  the contents, or none when there is no such file
+fun read(a: *allo.Allocator, name: str) opt[View] {
+    if (name == nil) { ret opt[View].none{}; }
+
+    val r: res[str, FsError] = filesystem.read_string(a, name);
+    if (sel r.err) { ret opt[View].none{}; }
+
+    ret opt[View].some{util.view(r.ok)};
+}
+
+# a whole file, creating its year's directory first
+# ---
+# a:     allocator for the directory's path
+# year:  the year the file belongs to
+# name:  the path, or nil
+# bytes: the contents
+# ret:   false when it could not be written
+fun write(a: *allo.Allocator, year: u16, name: str, bytes: View) bool {
+    val dir: str = path(a, YEAR, year);
+    if (name == nil || dir == nil) { ret false; }
+
+    val made: err[FsError] = filesystem.create_dir_all(a, dir, DIR_MODE);
+    if (sel made.err) { ret false; }
+
+    val wrote: err[FsError] = filesystem.write_bytes(name, bytes.data, bytes.len, FILE_MODE);
+    ret sel wrote.ok;
+}
+
+#[testing]
+use std.allocator.page;
+
+test path__spells_day_files {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+
+    if (!util.is(util.view(path(?a, INPUT, 2026u16, 3u8)), "input/2026/d03.txt"))          { ret 2; }
+    if (!util.is(util.view(path(?a, ANSWER, 2026u16, 12u8, 2u8)), "input/2026/d12.part2")) { ret 3; }
+}

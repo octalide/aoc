@@ -1,0 +1,28 @@
+use aoc.registrar.Answer;
+use aoc.util;
+use std.types.string.str;
+use std.types.view.View;
+
+pub fun part1(input: View) Answer {
+    ret Answer.none{};
+}
+
+pub fun part2(input: View) Answer {
+    ret Answer.none{};
+}
+
+# the puzzle's example, checked by the tests below
+#[testing]
+val EXAMPLE: str =
+    \\
+;
+
+test part1 {
+    val a: Answer = part1(util.view(EXAMPLE));
+    if (!sel a.none) { ret 1; }
+}
+
+test part2 {
+    val a: Answer = part2(util.view(EXAMPLE));
+    if (!sel a.none) { ret 1; }
+}

@@ -1,0 +1,178 @@
+# the command line: aoc run, fetch or submit, filtered by year and day
+#
+# the commands and flags are declared as std.args records, which parse reads
+# the arguments against and help renders the pages from. read turns a line
+# into a Request, answering help and refusals itself.
+
+use std.types.bool.false;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+use aoc.registrar.Filter;
+use aoc.util;
+use std.args;
+use std.args.Command;
+use std.args.Flag;
+use std.args.Parsed;
+use std.args.help;
+use std.collections.slice.Slice;
+use std.filesystem;
+use std.io.writer.Writer;
+use std.print;
+
+# what a line asks for
+# ---
+# exit:   nothing more to do, with this status, as after help or a refusal
+# run:    solve the matching days
+# fetch:  download the matching days' inputs
+# submit: send one part's answer
+pub tag Action: u8 {
+    exit: i64;
+    run;
+    fetch;
+    submit;
+}
+
+# a line read whole
+# ---
+# action: what to do
+# filter: the days it applies to
+# part:   the part, or 0 when not given
+pub rec Request {
+    action: Action;
+    filter: Filter;
+    part:   u8;
+}
+
+val F_HELP: Flag = Flag{long: "help", short: 'h', value: nil, repeat: false, negatable: false, help: "show this help"};
+val F_YEAR: Flag = Flag{long: "year", short: 'y', value: "year", repeat: false, negatable: false, help: "the event year, every year when absent"};
+val F_DAY:  Flag = Flag{long: "day", short: 'd', value: "day", repeat: false, negatable: false, help: "the puzzle day, every day when absent"};
+val F_PART: Flag = Flag{long: "part", short: 'p', value: "part", repeat: false, negatable: false, help: "the part, 1 or 2"};
+
+val NONE:         Slice[str]      = Slice[str]{data: nil, size: 0};
+val LEAF:         Slice[*Command] = Slice[*Command]{data: nil, size: 0};
+val FILTER_FLAGS: [3]*Flag        = [3]*Flag{?F_YEAR, ?F_DAY, ?F_HELP};
+val SUBMIT_FLAGS: [4]*Flag        = [4]*Flag{?F_YEAR, ?F_DAY, ?F_PART, ?F_HELP};
+val ROOT_FLAGS:   [1]*Flag        = [1]*Flag{?F_HELP};
+
+val RUN: Command = Command{
+    name:        "run",
+    aliases:     NONE,
+    help:        "solve the days the filters match, on their saved inputs",
+    usage:       "",
+    flags:       Slice[*Flag]{data: ?FILTER_FLAGS[0], size: 3},
+    commands:    LEAF,
+    operand_min: 0,
+    operand_max: 0,
+    passthrough: false,
+};
+val FETCH: Command = Command{
+    name:        "fetch",
+    aliases:     NONE,
+    help:        "download the inputs the matching days are missing",
+    usage:       "",
+    flags:       Slice[*Flag]{data: ?FILTER_FLAGS[0], size: 3},
+    commands:    LEAF,
+    operand_min: 0,
+    operand_max: 0,
+    passthrough: false,
+};
+val SUBMIT: Command = Command{
+    name:        "submit",
+    aliases:     NONE,
+    help:        "send one part's answer. needs --year, --day and --part, and never resends an accepted part",
+    usage:       "",
+    flags:       Slice[*Flag]{data: ?SUBMIT_FLAGS[0], size: 4},
+    commands:    LEAF,
+    operand_min: 0,
+    operand_max: 0,
+    passthrough: false,
+};
+val COMMANDS: [3]*Command = [3]*Command{?RUN, ?FETCH, ?SUBMIT};
+val ROOT:     Command     = Command{
+    name:        "aoc",
+    aliases:     NONE,
+    help:        "advent of code in mach",
+    usage:       "",
+    flags:       Slice[*Flag]{data: ?ROOT_FLAGS[0], size: 1},
+    commands:    Slice[*Command]{data: ?COMMANDS[0], size: 3},
+    operand_min: 0,
+    operand_max: 0,
+    passthrough: false,
+};
+
+# read the command line
+# ---
+# argc: argument count from main
+# argv: arguments from main
+# ret:  what the line asks for
+pub fun read(argc: i64, argv: **u8) Request {
+    var p: Parsed = args.parse(?ROOT, args.of(argc::usize, argv));
+    if (sel p.refusal.some)                      { ret exit(refuse(?p)); }
+    if (p.depth == 0 || args.given(?p, ?F_HELP)) { ret exit(page(?p)); }
+
+    val year: i64 = number(?p, ?F_YEAR, 1000, 9999);
+    val day:  i64 = number(?p, ?F_DAY, 1, 25);
+    val part: i64 = number(?p, ?F_PART, 1, 2);
+    if (year < 0 || day < 0 || part < 0) { ret exit(2); }
+
+    var r: Request = Request{filter: Filter{year: year::u16, day: day::u8}, part: part::u8};
+    if (p.command == ?RUN)   { r.action = Action.run{}; }
+    or (p.command == ?FETCH) { r.action = Action.fetch{}; }
+    or                       { r.action = Action.submit{}; }
+
+    ret r;
+}
+
+# a request with nothing left to do
+fun exit(status: i64) Request {
+    ret Request{action: Action.exit{status}};
+}
+
+# report why a line was refused
+# ---
+# p:   the parsed line
+# ret: the exit status
+fun refuse(p: *Parsed) i64 {
+    var w: Writer = filesystem.writer(filesystem.STDERR);
+    print.eprint("aoc: ");
+    args.describe(p, ?w);
+    print.eprintln("");
+
+    ret 2;
+}
+
+# print the help page of the command a line reached
+# ---
+# p:   the parsed line
+# ret: 0 when help was asked for, 2 when the line named no command
+fun page(p: *Parsed) i64 {
+    var w: Writer = filesystem.writer(filesystem.STDOUT);
+    help.render(p, ?w, help.terminal_width());
+    if (args.given(p, ?F_HELP)) { ret 0; }
+
+    ret 2;
+}
+
+# the number a flag gives
+# ---
+# p:    the parsed line
+# flag: the flag
+# lo:   the least value it takes
+# hi:   the greatest value it takes
+# ret:  the number, 0 when the flag is absent, -1 after reporting a bad value
+fun number(p: *Parsed, flag: *Flag, lo: i64, hi: i64) i64 {
+    val given: str = args.value(p, flag);
+    if (given == nil) { ret 0; }
+
+    val v: View = util.view(given);
+    var n: i64  = -1;
+    if (v.len > 0 && v.len <= 4 && util.digits(v)) { n = util.int(v); }
+    if (n < lo || n > hi) {
+        print.eprintlnf("aoc: --{} takes {} through {}, not '{}'", flag.long, lo, hi, given);
+        ret -1;
+    }
+
+    ret n;
+}

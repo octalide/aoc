@@ -1,0 +1,317 @@
+# shared helpers for the daily solvers: zero-copy line and field splitting,
+# integer scanning and character grids
+
+use A: std.allocator;
+use std.allocator.page;
+use std.system.panic.panic;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+use std.types.view.View;
+
+var ALLOC:       A.Allocator;
+var ALLOC_READY: bool;
+
+# the process-wide page allocator, made on first use
+pub fun alloc() *A.Allocator {
+    if (!ALLOC_READY) {
+        val made: err[A.Error] = page.make(?ALLOC);
+        if (sel made.err) { panic("aoc: cannot make the page allocator"); }
+        ALLOC_READY = true;
+    }
+    ret ?ALLOC;
+}
+
+# a view over a terminated string
+pub fun view(s: str) View {
+    ret View{data: s, len: str_len(s)};
+}
+
+# the bytes of s from start, n long
+pub fun sub(s: View, start: usize, n: usize) View {
+    ret View{data: ?s.data[start], len: n};
+}
+
+# whether a and b hold the same bytes
+pub fun equal(a: View, b: View) bool {
+    if (a.len != b.len) { ret false; }
+    var i: usize = 0;
+    for (i < a.len) {
+        if (a.data[i] != b.data[i]) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# whether s holds exactly the bytes of the terminated string t
+pub fun is(s: View, t: str) bool {
+    ret equal(s, view(t));
+}
+
+# whether s holds the bytes of t anywhere
+pub fun contains(s: View, t: str) bool {
+    val n: usize = str_len(t);
+    var i: usize = 0;
+    for (i + n <= s.len) {
+        if (equal(sub(s, i, n), View{data: t, len: n})) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# s without leading and trailing spaces, tabs, carriage returns and newlines
+pub fun trim(s: View) View {
+    var a: usize = 0;
+    var b: usize = s.len;
+    for (a < b && is_space(s.data[a])) { a = a + 1; }
+    for (b > a && is_space(s.data[b - 1])) { b = b - 1; }
+    ret sub(s, a, b - a);
+}
+
+fun is_space(c: u8) bool {
+    ret c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+# split the next piece off the front of rest at delim, consuming the delim
+#
+# a trailing delim yields no empty final piece, so next_line over text ending in
+# a newline stops after the last line
+# ---
+# rest:  the unsplit remainder, advanced past the piece and its delim
+# delim: the separating byte
+# out:   the piece
+# ret:   whether a piece was produced
+pub fun next(rest: *View, delim: u8, out: *View) bool {
+    if (rest.len == 0) { ret false; }
+    var i: usize = 0;
+    for (i < rest.len && rest.data[i] != delim) { i = i + 1; }
+    @out = View{data: rest.data, len: i};
+    if (i < rest.len) { i = i + 1; }
+    rest.data = ?rest.data[i];
+    rest.len  = rest.len - i;
+    ret true;
+}
+
+# split the next line off rest, without its newline or carriage return
+pub fun next_line(rest: *View, out: *View) bool {
+    if (!next(rest, '\n', out))                       { ret false; }
+    if (out.len > 0 && out.data[out.len - 1] == '\r') { out.len = out.len - 1; }
+    ret true;
+}
+
+# split the next blank-line-separated block off rest
+pub fun next_block(rest: *View, out: *View) bool {
+    for (rest.len > 0 && (rest.data[0] == '\n' || rest.data[0] == '\r')) {
+        rest.data = ?rest.data[1];
+        rest.len  = rest.len - 1;
+    }
+    if (rest.len == 0) { ret false; }
+    var i: usize = 0;
+    for (i < rest.len) {
+        if (rest.data[i] == '\n' && i + 1 < rest.len && rest.data[i + 1] == '\n') { brk; }
+        i = i + 1;
+    }
+    @out      = View{data: rest.data, len: i};
+    rest.data = ?rest.data[i];
+    rest.len  = rest.len - i;
+    ret true;
+}
+
+# the number of lines in s
+pub fun line_count(s: View) usize {
+    var rest: View  = s;
+    var line: View;
+    var n:    usize = 0;
+    for (next_line(?rest, ?line)) { n = n + 1; }
+    ret n;
+}
+
+# scan rest for the next integer, skipping any bytes before it
+#
+# a '-' directly before a digit makes the integer negative, so "3-5" reads as
+# 3 then -5. scan next_uint for ranges written that way
+# ---
+# rest: the unscanned remainder, advanced past the integer
+# out:  the integer
+# ret:  whether an integer was found
+pub fun next_int(rest: *View, out: *i64) bool {
+    var i: usize = 0;
+    for (i < rest.len && !is_digit(rest.data[i])) { i = i + 1; }
+    if (i == rest.len) {
+        rest.data = ?rest.data[i];
+        rest.len  = 0;
+        ret false;
+    }
+    val neg: bool = i > 0 && rest.data[i - 1] == '-';
+    var v:   i64  = 0;
+    for (i < rest.len && is_digit(rest.data[i])) {
+        v = v * 10 + (rest.data[i] - '0')::i64;
+        i = i + 1;
+    }
+    if (neg) { v = -v; }
+    @out      = v;
+    rest.data = ?rest.data[i];
+    rest.len  = rest.len - i;
+    ret true;
+}
+
+# scan rest for the next run of digits, ignoring any sign
+pub fun next_uint(rest: *View, out: *i64) bool {
+    var i: usize = 0;
+    for (i < rest.len && !is_digit(rest.data[i])) { i = i + 1; }
+    rest.data = ?rest.data[i];
+    rest.len  = rest.len - i;
+    if (rest.len == 0) { ret false; }
+    var v: i64 = 0;
+    i = 0;
+    for (i < rest.len && is_digit(rest.data[i])) {
+        v = v * 10 + (rest.data[i] - '0')::i64;
+        i = i + 1;
+    }
+    @out      = v;
+    rest.data = ?rest.data[i];
+    rest.len  = rest.len - i;
+    ret true;
+}
+
+# the first integer in s, or 0 when it holds none
+pub fun int(s: View) i64 {
+    var rest: View = s;
+    var v:    i64  = 0;
+    next_int(?rest, ?v);
+    ret v;
+}
+
+# whether a byte is an ascii digit
+pub fun is_digit(c: u8) bool {
+    ret c >= '0' && c <= '9';
+}
+
+# whether every byte of s is an ascii digit
+pub fun digits(s: View) bool {
+    var i: usize = 0;
+    for (i < s.len) {
+        if (!is_digit(s.data[i])) { ret false; }
+        i = i + 1;
+    }
+
+    ret true;
+}
+
+# a rectangular character grid over input text, borrowed
+pub rec Grid {
+    data:   *u8;
+    w:      i64;
+    h:      i64;
+    stride: i64;
+}
+
+# the grid of s, whose rows are its lines, all as wide as the first
+pub fun grid(s: View) Grid {
+    var rest:  View = s;
+    var first: View;
+    if (!next_line(?rest, ?first)) { ret Grid{}; }
+    var stride: usize = first.len;
+    if (stride < s.len && s.data[stride] == '\r') { stride = stride + 1; }
+    if (stride < s.len)                           { stride = stride + 1; }
+    ret Grid{data: s.data, w: first.len::i64, h: line_count(s)::i64, stride: stride::i64};
+}
+
+pub fun in_bounds(g: *Grid, x: i64, y: i64) bool {
+    ret x >= 0 && y >= 0 && x < g.w && y < g.h;
+}
+
+# the byte at x, y, or 0 outside the grid
+pub fun at(g: *Grid, x: i64, y: i64) u8 {
+    if (!in_bounds(g, x, y)) { ret 0; }
+    ret g.data[y * g.stride + x];
+}
+
+# find the first cell holding c, row-major
+# ---
+# g:   the grid
+# c:   the byte to find
+# x:   receives its column
+# y:   receives its row
+# ret: whether it was found
+pub fun find(g: *Grid, c: u8, x: *i64, y: *i64) bool {
+    var j: i64 = 0;
+    for (j < g.h) {
+        var i: i64 = 0;
+        for (i < g.w) {
+            if (g.data[j * g.stride + i] == c) {
+                @x = i;
+                @y = j;
+                ret true;
+            }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    ret false;
+}
+
+#[testing]
+val SAMPLE: str =
+    \\ab 12
+    \\cd -3,4
+    \\
+    \\x9
+;
+
+test next_line__splits {
+    var rest: View = view(SAMPLE);
+    var line: View;
+    if (!next_line(?rest, ?line) || !is(line, "ab 12"))   { ret 1; }
+    if (!next_line(?rest, ?line) || !is(line, "cd -3,4")) { ret 2; }
+    if (!next_line(?rest, ?line) || line.len != 0)        { ret 3; }
+    if (!next_line(?rest, ?line) || !is(line, "x9"))      { ret 4; }
+    if (next_line(?rest, ?line))                          { ret 5; }
+}
+
+test next_block__splits {
+    var rest:  View = view(SAMPLE);
+    var block: View;
+    if (!next_block(?rest, ?block) || !is(block, "ab 12\ncd -3,4")) { ret 1; }
+    if (!next_block(?rest, ?block) || !is(block, "x9"))             { ret 2; }
+    if (next_block(?rest, ?block))                                  { ret 3; }
+}
+
+test next_int__signs {
+    var rest: View = view(SAMPLE);
+    var v:    i64  = 0;
+    if (!next_int(?rest, ?v) || v != 12) { ret 1; }
+    if (!next_int(?rest, ?v) || v != -3) { ret 2; }
+    if (!next_int(?rest, ?v) || v != 4)  { ret 3; }
+    if (!next_int(?rest, ?v) || v != 9)  { ret 4; }
+    if (next_int(?rest, ?v))             { ret 5; }
+}
+
+test next_uint__ranges {
+    var rest: View = view("3-5");
+    var v:    i64  = 0;
+    if (!next_uint(?rest, ?v) || v != 3) { ret 1; }
+    if (!next_uint(?rest, ?v) || v != 5) { ret 2; }
+}
+
+test grid__indexes {
+    var g: Grid = grid(view("ab\ncd\nef\n"));
+    if (g.w != 2 || g.h != 3)                     { ret 1; }
+    if (at(?g, 1, 2) != 'f' || at(?g, 2, 0) != 0) { ret 2; }
+    var x: i64 = 0;
+    var y: i64 = 0;
+    if (!find(?g, 'd', ?x, ?y) || x != 1 || y != 1) { ret 3; }
+}
+
+test contains__finds {
+    if (!contains(view("a right answer"), "right")) { ret 1; }
+    if (contains(view("ab"), "abc"))                { ret 2; }
+}
+
+test trim__strips {
+    if (!is(trim(view("  hi \r\n")), "hi")) { ret 1; }
+}

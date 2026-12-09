@@ -1,0 +1,176 @@
+# the solver contract and the filters commands pick days by
+#
+# a day is two parts, each a function from the whole puzzle input to its
+# answer. main lists every day in one constant table, and a command walks the
+# days its filter matches with select and next.
+
+use std.types.bool.bool;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+use allo: std.allocator;
+use std.collections.slice.Slice;
+use std.format;
+use std.format.FormatError;
+
+# what a part produces
+# ---
+# none: the part is not solved yet
+# int:  a signed answer
+# uint: an unsigned answer past the range of int
+# text: an answer that is not a number
+pub tag Answer: u8 {
+    none;
+    int:  i64;
+    uint: u64;
+    text: str;
+}
+
+# one part of a day: the puzzle input in, its answer out
+pub def Part: fun(View) Answer;
+
+# a day in the table
+# ---
+# year:  the event year
+# day:   the puzzle day, from 1
+# part1: the first part
+# part2: the second part
+pub rec Day {
+    year:  u16;
+    day:   u8;
+    part1: Part;
+    part2: Part;
+}
+
+# the days a command applies to, a zero field matching any value
+# ---
+# year: the event year, or 0
+# day:  the puzzle day, or 0
+pub rec Filter {
+    year: u16;
+    day:  u8;
+}
+
+# a walk over the days a filter matches
+# ---
+# days:   the table
+# filter: what a day must match
+# at:     the next index to look at
+pub rec Match {
+    days:   Slice[Day];
+    filter: Filter;
+    at:     usize;
+}
+
+# whether a filter names one day exactly
+# ---
+# f:   the filter
+# ret: it gives both a year and a day
+pub fun exact(f: Filter) bool {
+    ret f.year != 0 && f.day != 0;
+}
+
+# whether a day passes a filter
+# ---
+# f:   the filter
+# d:   the day
+# ret: every field the filter gives agrees with the day
+pub fun matches(f: Filter, d: *Day) bool {
+    ret (f.year == 0 || f.year == d.year) && (f.day == 0 || f.day == d.day);
+}
+
+# start a walk over the days a filter matches
+# ---
+# days: the table
+# f:    the filter
+# ret:  the walk, before its first day
+pub fun select(days: Slice[Day], f: Filter) Match {
+    ret Match{days: days, filter: f, at: 0};
+}
+
+# the next day of a walk
+# ---
+# m:   the walk
+# ret: the day, or nil when no more match
+pub fun next(m: *Match) *Day {
+    for (m.at < m.days.size) {
+        val d: *Day = ?m.days.data[m.at];
+        m.at = m.at + 1;
+        if (matches(m.filter, d)) { ret d; }
+    }
+
+    ret nil;
+}
+
+# one part of a day
+# ---
+# d:   the day
+# n:   1 or 2
+# ret: that part
+pub fun part(d: *Day, n: u8) Part {
+    if (n == 1) { ret d.part1; }
+    ret d.part2;
+}
+
+# an answer as the site spells it
+# ---
+# a:   allocator for the text
+# ans: the answer
+# ret: the text, or nil for none or a refused allocation
+pub fun text(a: *allo.Allocator, ans: Answer) str {
+    if (sel ans.none) { ret nil; }
+    or (sel ans.text) { ret ans.text; }
+    or (sel ans.int)  { ret spelled(format.sprint(a, "{}", ans.int)); }
+    ret spelled(format.sprint(a, "{}", ans.uint));
+}
+
+# the text a format made, or nil when it failed
+fun spelled(r: res[str, FormatError]) str {
+    if (sel r.err) { ret nil; }
+    ret r.ok;
+}
+
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.string.str_equals;
+
+#[testing]
+fun unsolved(input: View) Answer {
+    ret Answer.none{};
+}
+
+#[testing]
+val TABLE: [3]Day = [3]Day{
+    Day{year: 2025, day: 1, part1: unsolved, part2: unsolved},
+    Day{year: 2026, day: 1, part1: unsolved, part2: unsolved},
+    Day{year: 2026, day: 2, part1: unsolved, part2: unsolved},
+};
+
+test next__walks_matches_in_order {
+    val days: Slice[Day] = Slice[Day]{data: ?TABLE[0], size: 3};
+
+    var m: Match = select(days, Filter{year: 2026});
+    var n: usize = 0;
+    for (next(?m) != nil) { n = n + 1; }
+    if (n != 2) { ret 1; }
+
+    m = select(days, Filter{day: 2});
+    val d: *Day = next(?m);
+    if (d == nil || d.year != 2026) { ret 2; }
+    if (next(?m) != nil)            { ret 3; }
+}
+
+test text__spells_each_answer {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+
+    if (!str_equals(text(?a, Answer.int{-42}), "-42"))    { ret 2; }
+    if (!str_equals(text(?a, Answer.text{"ABC"}), "ABC")) { ret 3; }
+    if (text(?a, Answer.none{}) != nil)                   { ret 4; }
+}

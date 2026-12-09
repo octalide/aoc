@@ -1,0 +1,259 @@
+# the two requests the site answers: a day's input and a part's answer
+#
+# both go over https through mach-fetch, authenticated by the session cookie
+# and verified against the system's CA bundle ($SSL_CERT_FILE, else the
+# usual linux path). one connection is opened on first use and kept for the
+# rest of the run. the site replies to an answer with a page of prose, which
+# verdict reads.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+use aoc.util;
+use fetch.client;
+use http.core.field;
+use http.core.method;
+use allo: std.allocator;
+use std.format;
+use std.format.FormatError;
+use std.process.env;
+use env_error: std.process.env.EnvError;
+use std.text.string.str_dup_range;
+use std.types.option.opt;
+use std.types.string.OwnedString;
+use tls.cert.bundle;
+
+pub val ORIGIN:     str = "https://adventofcode.com";
+pub val USER_AGENT: str = "github.com/octalide/aoc";
+
+val CA_BUNDLE:     str   = "/etc/ssl/certs/ca-certificates.crt";
+val TIMEOUT_NS:    u64   = 30000000000;
+val REQUEST_BYTES: usize = 4096;
+val REPLY_BYTES:   usize = 1048576;
+val FIELDS:        usize = 64;
+
+# why a request got no reply
+# ---
+# memory:    the allocator refused
+# trust:     the CA bundle could not be loaded
+# status:    the server answered with this status
+# transport: the request failed on the way, for this reason
+pub tag Error: u8 {
+    memory;
+    trust;
+    status:    u16;
+    transport: str;
+}
+
+# what the site made of an answer
+# ---
+# right:   accepted
+# wrong:   refused, with no hint
+# high:    refused as too high
+# low:     refused as too low
+# wait:    sent too soon after a refused answer
+# done:    the part was already solved
+# unknown: a reply verdict cannot read
+pub tag Verdict: u8 {
+    right;
+    wrong;
+    high;
+    low;
+    wait;
+    done;
+    unknown;
+}
+
+# a day's puzzle input
+# ---
+# a:       allocator for the request and the input
+# session: the session cookie
+# year:    the event year
+# day:     the puzzle day
+# ret:     the input, or why there is none
+pub fun input(a: *allo.Allocator, session: str, year: u16, day: u8) res[View, Error] {
+    val url: res[str, FormatError] = format.sprint(a, "{}/{}/day/{}/input", ORIGIN, year, day);
+    if (sel url.err) { ret res[View, Error].err{Error.memory{}}; }
+
+    ret send(a, method.GET, url.ok, session, nil);
+}
+
+# send a part's answer
+# ---
+# a:       allocator for the request and the reply
+# session: the session cookie
+# year:    the event year
+# day:     the puzzle day
+# part:    1 or 2
+# answer:  the answer as the site spells it
+# ret:     the site's verdict, or why there is none
+pub fun answer(a: *allo.Allocator, session: str, year: u16, day: u8, part: u8, answer: str) res[Verdict, Error] {
+    val url:  res[str, FormatError] = format.sprint(a, "{}/{}/day/{}/answer", ORIGIN, year, day);
+    val form: res[str, FormatError] = format.sprint(a, "level={}&answer={}", part, answer);
+    if (sel url.err)  { ret res[Verdict, Error].err{Error.memory{}}; }
+    if (sel form.err) { ret res[Verdict, Error].err{Error.memory{}}; }
+
+    val reply: res[View, Error] = send(a, method.POST, url.ok, session, form.ok);
+    if (sel reply.err) { ret res[Verdict, Error].err{reply.err}; }
+
+    ret res[Verdict, Error].ok{verdict(reply.ok)};
+}
+
+# what a reply to an answer says
+# ---
+# page: the reply's body
+# ret:  the verdict it gives
+pub fun verdict(page: View) Verdict {
+    if (util.contains(page, "That's the right answer")) { ret Verdict.right{}; }
+    if (util.contains(page, "too high"))                { ret Verdict.high{}; }
+    if (util.contains(page, "too low"))                 { ret Verdict.low{}; }
+    if (util.contains(page, "not the right answer"))    { ret Verdict.wrong{}; }
+    if (util.contains(page, "answer too recently"))     { ret Verdict.wait{}; }
+    if (util.contains(page, "already complete it"))     { ret Verdict.done{}; }
+
+    ret Verdict.unknown{};
+}
+
+# a sentence for an error
+pub fun message(e: Error) str {
+    if (sel e.memory) { ret "out of memory"; }
+    or (sel e.trust)  { ret "the CA bundle could not be loaded, set $SSL_CERT_FILE"; }
+    or (sel e.status) { ret "the site refused the request, is the session cookie current?"; }
+    ret e.transport;
+}
+
+# the connection every request shares, opened on first use
+# ---
+# anchors:  the CA bundle the peer is verified against
+# loop:     mach-fetch's loop
+# exchange: the one request in flight
+# items:    the reply's header fields
+# request:  the request's bytes
+# reply:    the reply's bytes
+# open:     the loop is open
+rec Link {
+    anchors:  bundle.Loaded;
+    loop:     client.Loop;
+    exchange: client.Exchange;
+    items:    [FIELDS]field.Field;
+    request:  *u8;
+    reply:    *u8;
+    open:     bool;
+}
+
+var LINK: Link;
+
+# open the shared connection unless it is open already
+# ---
+# a:   allocator for the bundle and the buffers
+# ret: why it could not be opened, or ok
+fun link(a: *allo.Allocator) res[*Link, Error] {
+    val l: *Link = ?LINK;
+    if (l.open) { ret res[*Link, Error].ok{l}; }
+
+    if (bundle.load(a, ca_bundle(a), ?l.anchors) != bundle.OK) { ret res[*Link, Error].err{Error.trust{}}; }
+    if (!client.open_loop(?l.loop, ?l.anchors.bundle.store))   { ret res[*Link, Error].err{Error.transport{"the client could not start"}}; }
+    client.set_user_agent(client.client(?l.loop), util.view(USER_AGENT));
+
+    val request: res[*u8, allo.Error] = allo.allocate[u8](a, REQUEST_BYTES);
+    val reply:   res[*u8, allo.Error] = allo.allocate[u8](a, REPLY_BYTES);
+    if (sel request.err) { ret res[*Link, Error].err{Error.memory{}}; }
+    if (sel reply.err)   { ret res[*Link, Error].err{Error.memory{}}; }
+    l.request = request.ok;
+    l.reply   = reply.ok;
+    client.make_exchange(?l.exchange, l.request, REQUEST_BYTES, l.reply, REPLY_BYTES,
+        ?l.items[0], FIELDS, field.limits(FIELDS, 16384, 128, 8192));
+
+    l.open = true;
+    ret res[*Link, Error].ok{l};
+}
+
+# the CA bundle's path: $SSL_CERT_FILE, else the usual linux path
+fun ca_bundle(a: *allo.Allocator) str {
+    val got: res[opt[OwnedString], env_error] = env.value(a, "SSL_CERT_FILE");
+    if (sel got.err) { ret CA_BUNDLE; }
+
+    val value: opt[OwnedString] = got.ok;
+    if (!sel value.some) { ret CA_BUNDLE; }
+
+    ret value.some.data;
+}
+
+# send one request and read the whole reply
+# ---
+# a:       allocator for the cookie and the reply's copy
+# kind:    GET or POST
+# url:     the full url
+# session: the session cookie
+# form:    the urlencoded body, nil for none
+# ret:     the reply's body, or why there is none
+fun send(a: *allo.Allocator, kind: method.Kind, url: str, session: str, form: str) res[View, Error] {
+    val opened: res[*Link, Error] = link(a);
+    if (sel opened.err) { ret res[View, Error].err{opened.err}; }
+    val l: *Link = opened.ok;
+
+    val cookie: res[str, FormatError] = format.sprint(a, "session={}", session);
+    if (sel cookie.err) { ret res[View, Error].err{Error.memory{}}; }
+
+    var headers: [2]field.Field;
+    headers[0] = field.Field{name: util.view("cookie"), value: util.view(cookie.ok), sensitive: true};
+    headers[1] = field.Field{name: util.view("content-type"), value: util.view("application/x-www-form-urlencoded"), sensitive: false};
+
+    var r: client.Request = client.request(kind, util.view(url));
+    r.headers      = ?headers[0];
+    r.header_count = 1;
+    r.timeout_ns   = TIMEOUT_NS;
+    if (form != nil) {
+        r.header_count = 2;
+        r.body         = util.view(form);
+    }
+
+    val done: client.Status = client.fetch(?l.loop, ?l.exchange, r);
+    if (done != client.OK) {
+        val failed: Error = Error.transport{cause(client.cause(?l.exchange))};
+        client.finish(?l.exchange);
+        ret res[View, Error].err{failed};
+    }
+
+    val reply: client.Response = client.response(?l.exchange);
+    if (reply.status != 200) {
+        client.finish(?l.exchange);
+        ret res[View, Error].err{Error.status{reply.status::u16}};
+    }
+
+    # the body lives in the exchange's buffer only until finish
+    val copy: res[str, allo.Error] = str_dup_range(a, reply.body.data, 0, reply.body.len);
+    client.finish(?l.exchange);
+    if (sel copy.err) { ret res[View, Error].err{Error.memory{}}; }
+
+    ret res[View, Error].ok{View{data: copy.ok, len: reply.body.len}};
+}
+
+# a sentence for why mach-fetch gave up
+fun cause(c: client.Cause) str {
+    if (c == client.CAUSE_ADDRESS)   { ret "the site's name did not resolve"; }
+    if (c == client.CAUSE_CONNECT)   { ret "the site could not be reached"; }
+    if (c == client.CAUSE_TIMEOUT)   { ret "the site did not answer in time"; }
+    if (c == client.CAUSE_UNTRUSTED) { ret "the site's certificate did not verify"; }
+    if (c == client.CAUSE_TOO_LARGE) { ret "the reply was too large"; }
+    if (c == client.CAUSE_HANDSHAKE) { ret "the TLS handshake failed"; }
+    if (c == client.CAUSE_PROTOCOL)  { ret "the reply was not valid HTTP"; }
+
+    ret "the request failed";
+}
+
+test verdict__reads_replies {
+    val right: Verdict = verdict(util.view("<p>That's the right answer!</p>"));
+    val low:   Verdict = verdict(util.view("not the right answer; too low"));
+    val wait:  Verdict = verdict(util.view("You gave an answer too recently"));
+    val other: Verdict = verdict(util.view("<html></html>"));
+    if (!sel right.right)   { ret 1; }
+    if (!sel low.low)       { ret 2; }
+    if (!sel wait.wait)     { ret 3; }
+    if (!sel other.unknown) { ret 4; }
+}

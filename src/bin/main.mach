@@ -1,0 +1,214 @@
+# aoc: run, fetch and submit advent of code solutions
+#
+# every day this build knows is a line in DAYS. a command walks the days its
+# filter matches: run solves them on their saved inputs, fetch downloads the
+# inputs they lack, and submit sends one part's answer.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.string.str;
+use std.types.view.View;
+
+use aoc.cli;
+use aoc.client;
+use aoc.client.Verdict;
+use aoc.registrar;
+use aoc.registrar.Answer;
+use aoc.registrar.Day;
+use aoc.registrar.Filter;
+use aoc.registrar.Match;
+use aoc.registrar.Part;
+use aoc.store;
+use aoc.util;
+use allo: std.allocator;
+use std.collections.slice.Slice;
+use std.print;
+use std.runtime;
+
+use y2026_01: aoc.y2026.d01;
+
+val DAYS: [_]Day = [_]Day{
+    Day{year: 2026, day: 1, part1: y2026_01.part1, part2: y2026_01.part2},
+};
+
+val TABLE: Slice[Day] = Slice[Day]{data: ?DAYS[0], size: $length_of(DAYS)};
+
+#[symbol("main")]
+fun main(argc: i64, argv: **u8) i64 {
+    val req: cli.Request     = cli.read(argc, argv);
+    val a:   *allo.Allocator = util.alloc();
+
+    if (sel req.action.exit)  { ret req.action.exit; }
+    or (sel req.action.run)   { ret run(a, req.filter); }
+    or (sel req.action.fetch) { ret fetch(a, req.filter); }
+    ret submit(a, req.filter, req.part);
+}
+
+# solve every matching day on its saved input
+# ---
+# a:   allocator for the inputs and answers
+# f:   the filter
+# ret: the exit status
+fun run(a: *allo.Allocator, f: Filter) i64 {
+    var m: Match = registrar.select(TABLE, f);
+    var d: *Day  = registrar.next(?m);
+    if (d == nil) { ret fail("no day in the table matches"); }
+
+    for (d != nil) {
+        solve(a, d);
+        d = registrar.next(?m);
+    }
+
+    ret 0;
+}
+
+# print a day's answers
+# ---
+# a: allocator for the input and answers
+# d: the day
+fun solve(a: *allo.Allocator, d: *Day) {
+    print.printf("{} day {:2}  ", d.year, d.day);
+
+    val input: opt[View] = store.input(a, d.year, d.day);
+    if (!sel input.some) {
+        print.printlnf("no input, aoc fetch -y {} -d {}", d.year, d.day);
+        ret;
+    }
+
+    val one: str = shown(a, d.part1(input.some));
+    val two: str = shown(a, d.part2(input.some));
+    print.printlnf("part 1: {}  part 2: {}", one, two);
+}
+
+# an answer for printing, a dash for none
+fun shown(a: *allo.Allocator, ans: Answer) str {
+    val t: str = registrar.text(a, ans);
+    if (t == nil) { ret "-"; }
+
+    ret t;
+}
+
+# download the inputs the matching days lack
+# ---
+# a:   allocator for the requests and inputs
+# f:   the filter
+# ret: the exit status
+fun fetch(a: *allo.Allocator, f: Filter) i64 {
+    val session: str = store.session(a);
+    if (session == nil) { ret fail("no session cookie in $AOC_SESSION or ~/.config/aoc/session"); }
+
+    var m: Match = registrar.select(TABLE, f);
+    var d: *Day  = registrar.next(?m);
+    if (d == nil) { ret fail("no day in the table matches"); }
+
+    var ok: bool = true;
+    for (d != nil) {
+        if (!download(a, session, d)) { ok = false; }
+        d = registrar.next(?m);
+    }
+
+    if (!ok) { ret 1; }
+    ret 0;
+}
+
+# download a day's input unless it is saved already
+# ---
+# a:       allocator for the request and input
+# session: the session cookie
+# d:       the day
+# ret:     false when it could not be had
+fun download(a: *allo.Allocator, session: str, d: *Day) bool {
+    val saved: opt[View] = store.input(a, d.year, d.day);
+    if (sel saved.some) { ret true; }
+
+    val got: res[View, client.Error] = client.input(a, session, d.year, d.day);
+    if (sel got.err) {
+        print.eprintlnf("aoc: {} day {}: {}", d.year, d.day, client.message(got.err));
+        ret false;
+    }
+    if (!store.save_input(a, d.year, d.day, got.ok)) {
+        print.eprintlnf("aoc: {} day {}: the input could not be saved", d.year, d.day);
+        ret false;
+    }
+
+    print.printlnf("{} day {}: fetched", d.year, d.day);
+    ret true;
+}
+
+# send one part's answer
+#
+# every wrong answer lengthens the site's wait before the next, so submit
+# takes one exact part, refuses one with no answer and never resends one the
+# site accepted
+# ---
+# a:    allocator for the input, answer and request
+# f:    the filter, which must name one day
+# part: 1 or 2
+# ret:  the exit status
+fun submit(a: *allo.Allocator, f: Filter, part: u8) i64 {
+    if (!registrar.exact(f) || part == 0) { ret fail("submit needs --year, --day and --part"); }
+
+    var m: Match = registrar.select(TABLE, f);
+    val d: *Day  = registrar.next(?m);
+    if (d == nil) { ret fail("that day is not in the table"); }
+    if (store.solved(a, d.year, d.day, part)) {
+        print.println("already solved");
+        ret 0;
+    }
+
+    val input: opt[View] = store.input(a, d.year, d.day);
+    if (!sel input.some) { ret fail("no saved input, run aoc fetch first"); }
+
+    val solver: Part = registrar.part(d, part);
+    val answer: str  = registrar.text(a, solver(input.some));
+    if (answer == nil) { ret fail("that part has no answer yet"); }
+
+    val session: str = store.session(a);
+    if (session == nil) { ret fail("no session cookie in $AOC_SESSION or ~/.config/aoc/session"); }
+
+    print.printlnf("submitting {}", answer);
+    val got: res[Verdict, client.Error] = client.answer(a, session, d.year, d.day, part, answer);
+    if (sel got.err) { ret fail(client.message(got.err)); }
+
+    ret judged(a, d, part, answer, got.ok);
+}
+
+# report the site's verdict, saving an accepted answer
+# ---
+# a:      allocator for the saved answer's path
+# d:      the day
+# part:   1 or 2
+# answer: the answer sent
+# v:      the verdict
+# ret:    the exit status
+fun judged(a: *allo.Allocator, d: *Day, part: u8, answer: str, v: Verdict) i64 {
+    if (sel v.right) {
+        print.println("right");
+        if (!store.save_solved(a, d.year, d.day, part, answer)) { ret fail("the accepted answer could not be saved"); }
+        ret 0;
+    }
+    if (sel v.done) {
+        print.println("already solved on the site");
+        ret 0;
+    }
+
+    if (sel v.high)  { print.println("wrong, too high"); }
+    or (sel v.low)   { print.println("wrong, too low"); }
+    or (sel v.wrong) { print.println("wrong"); }
+    or (sel v.wait)  { print.println("too soon after the last wrong answer"); }
+    or               { print.println("the reply was not understood"); }
+
+    ret 1;
+}
+
+# report a failure
+# ---
+# msg: what went wrong
+# ret: the exit status for it
+fun fail(msg: str) i64 {
+    print.eprintlnf("aoc: {}", msg);
+    ret 1;
+}
