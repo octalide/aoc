@@ -10,6 +10,7 @@ use std.types.bool.false;
 use std.types.bool.true;
 use std.types.option.opt;
 use std.types.result.res;
+use std.types.size.usize;
 use std.types.string.str;
 use std.types.view.View;
 
@@ -66,7 +67,7 @@ fun main(argc: i64, argv: **u8) i64 {
     ret submit(a, req.filter, req.part);
 }
 
-# solve every matching day on its saved input
+# solve every matching puzzle on its saved input
 # ---
 # a:   allocator for the inputs and answers
 # f:   the filter
@@ -76,49 +77,101 @@ fun run(a: *allo.Allocator, f: Filter) i64 {
     var d: *Day  = registrar.next(?m);
     if (d == nil) { ret fail("no day in the table matches"); }
 
-    # a heading for each puzzle, over one block of rows per author
-    var year: u16 = 0;
-    var day:  u8  = 0;
+    # a puzzle with several authors is reported once, at its first
+    var first: bool = true;
     for (d != nil) {
-        if (d.year != year || d.day != day) {
-            if (year != 0) { print.println(""); }
-            print.printlnf("{} day {}", d.year, d.day);
-            year = d.year;
-            day  = d.day;
+        if (!reported(f, d, m.at - 1)) {
+            if (!first) { print.println(""); }
+            puzzle(a, f, d.year, d.day);
+            first = false;
         }
 
-        solve(a, d);
         d = registrar.next(?m);
     }
 
     ret 0;
 }
 
-# print a day's answers, a row for each part, each checked and timed
+# whether a day's puzzle was already reported by an earlier matching day
 # ---
-# a: allocator for the input and answers
-# d: the day
-fun solve(a: *allo.Allocator, d: *Day) {
-    val input: opt[View] = store.input(a, d.year, d.day);
+# f:  the filter
+# d:  the day
+# at: the day's index in the table
+fun reported(f: Filter, d: *Day, at: usize) bool {
+    var i: usize = 0;
+    for (i < at) {
+        fin { i = i + 1; }
+
+        val e: *Day = ?TABLE.data[i];
+        if (e.year == d.year && e.day == d.day && registrar.matches(f, e)) { ret true; }
+    }
+
+    ret false;
+}
+
+# print a puzzle's answers part by part, every author's row together
+#
+# the human rows of a part come first, so the others can be shown as how
+# many times faster or slower they ran
+# ---
+# a:    allocator for the input and answers
+# f:    the filter, which may narrow the authors
+# year: the event year
+# day:  the puzzle day
+fun puzzle(a: *allo.Allocator, f: Filter, year: u16, day: u8) {
+    print.printlnf("{} day {}", year, day);
+
+    val input: opt[View] = store.input(a, year, day);
     if (!sel input.some) {
-        print.printlnf("  {:<5}  no input, aoc fetch -y {} -d {}", registrar.name(d.author), d.year, d.day);
+        print.printlnf("  no input, aoc fetch -y {} -d {}", year, day);
         ret;
     }
 
-    report(a, d, 1, input.some);
-    report(a, d, 2, input.some);
+    var part: u8 = 1;
+    for (part <= 2) {
+        fin { part = part + 1; }
+
+        var base:  opt[Duration] = opt[Duration].none{};
+        var label: bool          = true;
+
+        var mine: Filter = Filter{year: year, day: day, author: opt[Author].some{Author.human{}}};
+        if (registrar.allows(f, Author.human{})) {
+            var m: Match = registrar.select(TABLE, mine);
+            var d: *Day  = registrar.next(?m);
+            for (d != nil) {
+                base  = report(a, d, part, input.some, label, opt[Duration].none{});
+                label = false;
+                d     = registrar.next(?m);
+            }
+        }
+
+        var rest: Filter = Filter{year: year, day: day, author: f.author};
+        var m:    Match  = registrar.select(TABLE, rest);
+        var d:    *Day   = registrar.next(?m);
+        for (d != nil) {
+            if (!sel d.author.human) {
+                report(a, d, part, input.some, label, base);
+                label = false;
+            }
+            d = registrar.next(?m);
+        }
+    }
 }
 
-# run one part and print a row of its answer, its verdict and its time
+# run one part and print a row of its answer, verdict, time and speed
 #
 # the verdict compares against the answer the site accepted: right or
-# wrong, or a dash when either side has no answer
+# wrong, or a dash when either side has no answer. the speed compares the
+# time against the human's, when there is one to compare with
 # ---
 # a:     allocator for the answers and text
 # d:     the day
 # part:  1 or 2
 # input: the puzzle input
-fun report(a: *allo.Allocator, d: *Day, part: u8, input: View) {
+# label: name the part on this row, the first of its part
+# base:  the human's time for the part, or none
+# ret:   the time the part took, or none when the clock failed
+fun report(a: *allo.Allocator, d: *Day, part: u8, input: View, label: bool, base: opt[Duration]) opt[Duration] {
     val solver: Part = registrar.part(d, part);
 
     val start: time.InstantClock = time.instant();
@@ -137,10 +190,35 @@ fun report(a: *allo.Allocator, d: *Day, part: u8, input: View) {
     var shown: str = t;
     if (shown == nil) { shown = "-"; }
 
-    var clock: str = "-";
-    if (sel took.ok) { clock = clocked(a, took.ok); }
+    var name: str = "      ";
+    if (label) { name = spelled(format.sprint(a, "part {}", part)); }
 
-    print.printlnf("  {:<5}  part {}  {:<16}  {:<5}  {:8}", registrar.name(d.author), part, shown, verdict, clock);
+    var clock: str = "-";
+    var speed: str = "";
+    if (sel took.ok) {
+        clock = clocked(a, took.ok);
+        if (sel base.some) { speed = faster(a, base.some, took.ok); }
+    }
+
+    print.printf("  {}  {:<5}  {:<16}  {:<5}  {:8}", name, registrar.name(d.author), shown, verdict, clock);
+    if (speed != nil && speed[0] != 0) { print.printf("  {}", speed); }
+    print.println("");
+
+    if (sel took.ok) { ret opt[Duration].some{took.ok}; }
+    ret opt[Duration].none{};
+}
+
+# how many times faster or slower a time is than a base, to one decimal
+fun faster(a: *allo.Allocator, base: Duration, took: Duration) str {
+    if (base <= 0 || took <= 0) { ret ""; }
+
+    if (took <= base) {
+        val tenths: Duration = base * 10 / took;
+        ret spelled(format.sprint(a, "{}.{}x faster", tenths / 10, tenths % 10));
+    }
+
+    val tenths: Duration = took * 10 / base;
+    ret spelled(format.sprint(a, "{}.{}x slower", tenths / 10, tenths % 10));
 }
 
 # the time since a clock reading, failing when either reading failed

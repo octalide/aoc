@@ -46,14 +46,17 @@ aoc run -a human
 aoc submit -y 2026 -d 3 -p 1
 ```
 
-`run` prints a block per puzzle and a row per author and part: the answer,
+`run` prints a block per puzzle with a row per part and author: the answer,
 whether it matches the answer the site accepted (`right`, `wrong`, or `-`
-until one is saved), and how long the part took on the monotonic clock:
+until one is saved), how long the part took on the monotonic clock, and for
+the AI rows how many times faster or slower than the human they ran:
 
 ```
 2026 day 3
-  human  part 1  380               right    2.68ms
-  human  part 2  1980              right    76.9ms
+  part 1  human  380               right    2.72ms
+          ai     380               right    88.0us  30.9x faster
+  part 2  human  1980              right    77.5ms
+          ai     1980              right    1.34ms  57.7x faster
 ```
 
 ## Playing along

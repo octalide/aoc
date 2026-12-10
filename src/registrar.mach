@@ -98,9 +98,15 @@ pub fun exact(f: Filter) bool {
 pub fun matches(f: Filter, d: *Day) bool {
     if (f.year != 0 && f.year != d.year) { ret false; }
     if (f.day != 0 && f.day != d.day)    { ret false; }
-    if (sel f.author.some)               { ret same(f.author.some, d.author); }
 
-    ret true;
+    ret allows(f, d.author);
+}
+
+# whether a filter lets an author through
+pub fun allows(f: Filter, who: Author) bool {
+    if (!sel f.author.some) { ret true; }
+
+    ret same(f.author.some, who);
 }
 
 # whether two authors are the same
@@ -220,6 +226,15 @@ test next__filters_by_author {
     val d: *Day  = next(?m);
     if (d == nil || d.day != 2 || !sel d.author.ai) { ret 1; }
     if (next(?m) != nil)                            { ret 2; }
+}
+
+test allows__passes_every_author_without_one {
+    if (!allows(Filter{}, Author.human{})) { ret 1; }
+    if (!allows(Filter{}, Author.ai{}))    { ret 2; }
+
+    val ai: Filter = Filter{author: opt[Author].some{Author.ai{}}};
+    if (allows(ai, Author.human{})) { ret 3; }
+    if (!allows(ai, Author.ai{}))   { ret 4; }
 }
 
 test author__reads_each_name {
