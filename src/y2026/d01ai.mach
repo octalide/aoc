@@ -1,0 +1,146 @@
+# 2026 day 1, written by ai to play along
+#
+# ids are below 1000, so one pass tallies them into a flat table and one
+# pass over the table keeps the three extremes, with no sorting and no
+# repeated scans. ties go to the lower id.
+
+use aoc.registrar.Answer;
+use aoc.util;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+val IDS: usize = 1000;
+
+# count every id in one pass over the bytes
+# ---
+# input:  the puzzle input
+# counts: receives each id's count, zeroed by the caller
+# ret:    false when an id is too large to count
+fun tally(input: View, counts: *[IDS]u32) bool {
+    var n: usize = 0;
+    var i: usize = 0;
+    for (i < input.len) {
+        val c: u8 = input.data[i];
+        i = i + 1;
+
+        if (c >= '0' && c <= '9') {
+            n = n * 10 + (c - '0')::usize;
+            cnt;
+        }
+        if (c != '\n') { cnt; }
+
+        if (n >= IDS) { ret false; }
+        counts[0][n] = counts[0][n] + 1;
+        n            = 0;
+    }
+
+    # a last line with no newline
+    if (input.len > 0 && input.data[input.len - 1] != '\n') {
+        if (n >= IDS) { ret false; }
+        counts[0][n] = counts[0][n] + 1;
+    }
+
+    ret true;
+}
+
+# the product of the three ids ranked first by a comparison
+#
+# keeps a sorted top three while walking the table once. an id only enters
+# when strictly better, so among equal counts the lower id stays
+# ---
+# counts: each id's count
+# most:   rank high counts first, else low counts first, skipping zeros
+# ret:    the product
+fun extremes(counts: *[IDS]u32, most: bool) i64 {
+    var id:  [3]usize;
+    var got: [3]u32;
+    var n:   usize = 0;
+
+    var i: usize = 1;
+    for (i < IDS) {
+        fin { i = i + 1; }
+
+        val c: u32 = counts[0][i];
+        if (c == 0) { cnt; }
+
+        # find where i ranks among those kept
+        var at: usize = 0;
+        for (at < n) {
+            if (most && c > got[at])  { brk; }
+            if (!most && c < got[at]) { brk; }
+            at = at + 1;
+        }
+        if (at >= 3) { cnt; }
+
+        # shift the worse ones down and place i
+        var j: usize = n;
+        if (j > 2) { j = 2; }
+        for (j > at) {
+            id[j]  = id[j - 1];
+            got[j] = got[j - 1];
+            j      = j - 1;
+        }
+        id[at]  = i;
+        got[at] = c;
+        if (n < 3) { n = n + 1; }
+    }
+
+    ret id[0]::i64 * id[1]::i64 * id[2]::i64;
+}
+
+# the product of the three ids that appear most often
+pub fun part1(input: View) Answer {
+    var counts: [IDS]u32;
+    if (!tally(input, ?counts)) { ret Answer.none{}; }
+
+    ret Answer.int{extremes(?counts, true)};
+}
+
+# the product of the three ids that appear least often
+pub fun part2(input: View) Answer {
+    var counts: [IDS]u32;
+    if (!tally(input, ?counts)) { ret Answer.none{}; }
+
+    ret Answer.int{extremes(?counts, false)};
+}
+
+#[testing]
+val EXAMPLE: str =
+    \\57
+    \\57
+    \\55
+    \\57
+    \\76
+    \\78
+    \\57
+    \\45
+    \\43
+    \\78
+    \\43
+    \\76
+    \\43
+    \\78
+    \\57
+    \\45
+    \\57
+    \\76
+    \\43
+    \\43
+    \\76
+;
+
+test p01 {
+    val a: Answer = part1(util.view(EXAMPLE));
+    if (!sel a.int)      { ret 1; }
+    if (a.int != 186276) { ret 2; }
+}
+
+test p02 {
+    val a: Answer = part2(util.view(EXAMPLE));
+    if (!sel a.int)      { ret 1; }
+    if (a.int != 193050) { ret 2; }
+}
