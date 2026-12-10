@@ -1,0 +1,412 @@
+# day 5, played along: every number a microwave's buttons can reach
+#
+# part 2 walks the values a level at a time and sweeps one button across a
+# whole level in a loop built for that button alone, so the inner loop holds
+# no dispatch and no unpredictable branch: a press past four digits selects the
+# old value instead, and a value already seen is written and simply not
+# counted. every press is plain arithmetic on the value, with division by a
+# reciprocal multiply and octal read straight from the bits.
+
+use aoc.registrar.Answer;
+use aoc.util;
+use allo: std.allocator;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.view.View;
+
+val LIMIT: u64   = 9999;   # the most four digits show
+val SPACE: usize = 10000;  # every value the part 2 screen can hold
+val MAXB:  usize = 32;     # buttons a panel holds
+
+val APPEND: u8 = 0;
+val MUL:    u8 = 1;
+val DIV:    u8 = 2;
+val SWAP:   u8 = 3;
+val OCT:    u8 = 4;
+val BKSP:   u8 = 5;
+
+# one button, with what part 2 needs of it worked out once
+# ---
+# op:    APPEND and the rest
+# a:     A, or the digit a swap replaces
+# b:     the digit a swap writes
+# shift: 10 to the power of A's digits, for append
+# recip: ceil(2^48 / A) for divide, exact for every value up to LIMIT
+rec Button {
+    op:    u8;
+    a:     u64;
+    b:     u64;
+    shift: u64;
+    recip: u64;
+}
+
+rec Panel {
+    keys: [MAXB]Button;
+    n:    usize;
+}
+
+# the digits of s as a number, or false when s is empty, not all digits or too long for u64
+fun digits(s: View, out: *u64) bool {
+    if (s.len == 0 || s.len > 18) { ret false; }
+    var v: u64   = 0;
+    var i: usize = 0;
+    for (i < s.len) {
+        fin { i = i + 1; }
+        val c: u8 = s.data[i];
+        if (c < '0' || c > '9') { ret false; }
+        v = v * 10 + (c - '0')::u64;
+    }
+    @out = v;
+    ret true;
+}
+
+# one button from the text between its brackets
+fun button(s: View, k: *Button) bool {
+    if (util.is(s, "oct")) {
+        k.op = OCT;
+        ret true;
+    }
+    if (util.is(s, "bksp")) {
+        k.op = BKSP;
+        ret true;
+    }
+
+    val first: u8 = s.data[0];
+    if (first == '*' || first == '/') {
+        if (!digits(util.sub(s, 1, s.len - 1), ?k.a)) { ret false; }
+        if (first == '*') {
+            k.op = MUL;
+            ret true;
+        }
+        if (k.a == 0) { ret false; }
+        k.op = DIV;
+        if (k.a <= LIMIT) { k.recip = ((1u64 << 48) + k.a - 1) / k.a; }
+        ret true;
+    }
+
+    # a swap is digit for digit, so each side is one digit
+    if (s.len == 4 && s.data[1] == '-' && s.data[2] == '>') {
+        if (!digits(util.sub(s, 0, 1), ?k.a)) { ret false; }
+        if (!digits(util.sub(s, 3, 1), ?k.b)) { ret false; }
+        k.op = SWAP;
+        ret true;
+    }
+
+    if (!digits(s, ?k.a)) { ret false; }
+    k.op    = APPEND;
+    k.shift = 10;
+    var rest: u64 = k.a / 10;
+    for (rest > 0) {
+        k.shift = k.shift * 10;
+        rest    = rest / 10;
+    }
+    ret true;
+}
+
+# every bracketed button in the input
+fun panel(input: View, p: *Panel) bool {
+    var i: usize = 0;
+    for (i < input.len) {
+        val c: u8 = input.data[i];
+        if (c == ' ' || c == '\n' || c == '\r') {
+            i = i + 1;
+            cnt;
+        }
+        if (c != '[' || p.n == MAXB) { ret false; }
+
+        var end: usize = i + 1;
+        for (end < input.len && input.data[end] != ']') { end = end + 1; }
+        if (end == input.len || end == i + 1)                           { ret false; }
+        if (!button(util.sub(input, i + 1, end - i - 1), ?p.keys[p.n])) { ret false; }
+
+        p.n = p.n + 1;
+        i   = end + 1;
+    }
+    ret p.n > 0;
+}
+
+# one press with no screen limit, digit by digit, for any size of value
+fun press(v: u64, k: *Button) u64 {
+    if (k.op == APPEND) { ret v * k.shift + k.a; }
+    if (k.op == MUL)    { ret v * k.a; }
+    if (k.op == DIV)    { ret v / k.a; }
+    if (k.op == BKSP)   { ret v / 10; }
+
+    var base: u64 = 10;
+    if (k.op == OCT) { base = 8; }
+
+    # at least one digit, so 0 is read as the digit 0
+    var rest:  u64 = v;
+    var out:   u64 = 0;
+    var place: u64 = 1;
+    for {
+        var d: u64 = rest % base;
+        if (k.op == SWAP && d == k.a) { d = k.b; }
+        out   = out + d * place;
+        place = place * 10;
+        rest  = rest / base;
+        if (rest == 0) { brk; }
+    }
+    ret out;
+}
+
+# each value's decimal digits a nibble each in the low 16 bits, and in the high 16
+# a full nibble for each digit the number shows, so a 0 past its top is left alone
+var DIGITS:       [SPACE]u32;
+var DIGITS_READY: bool;
+
+# two octal digits, the six bits of the index, read back as a decimal number
+var OCT2: [64]u64;
+
+fun digits_ready() {
+    if (DIGITS_READY) { ret; }
+    var v:  usize = 0;
+    var d3: u32   = 0;
+    for (d3 < 10) {
+        fin { d3 = d3 + 1; }
+        var d2: u32 = 0;
+        for (d2 < 10) {
+            fin { d2 = d2 + 1; }
+            var d1: u32 = 0;
+            for (d1 < 10) {
+                fin { d1 = d1 + 1; }
+                var d0: u32 = 0;
+                for (d0 < 10) {
+                    fin { d0 = d0 + 1; }
+                    var live: u32 = 0x000f;
+                    if (d3 != 0) { live = 0xffff; }
+                    or (d2 != 0) { live = 0x0fff; }
+                    or (d1 != 0) { live = 0x00ff; }
+                    DIGITS[v] = (d3 << 12 | d2 << 8 | d1 << 4 | d0) | live << 16;
+                    v         = v + 1;
+                }
+            }
+        }
+    }
+    var i: u64 = 0;
+    for (i < 64) {
+        OCT2[i] = (i >> 3) * 10 + (i & 7);
+        i       = i + 1;
+    }
+    DIGITS_READY = true;
+}
+
+# one press on a value of at most four digits. a result past LIMIT means the press does nothing
+# ---
+# a:     A, or for a swap the digit replaced, copied into every nibble
+# b:     for a swap the digit written, copied into every nibble
+# shift: for append, 10 to the power of A's digits
+# recip: for divide, ceil(2^48 / A)
+#[inline("always")]
+fun step($op: u8, a: u64, b: u64, shift: u64, recip: u64, v: u64) u64 {
+    $if (op == APPEND) { ret v * shift + a; }
+    $or (op == MUL)    { ret v * a; }
+    $or (op == DIV)    { ret (v * recip) >> 48; }
+    $or (op == BKSP)   { ret v / 10; }
+    $or (op == OCT) {
+        # below 8^4 the value is four 3-bit digits, read back in decimal. above, octal needs five
+        ret OCT2[v & 63] + OCT2[(v >> 6) & 63] * 100 + (LIMIT + 1) * (v >> 12 != 0)::u64;
+    }
+    $or {
+        # the nibbles equal to a among the digits shown take b, then the digits are read back
+        val x:    u64 = DIGITS[v]::u64;
+        val bcd:  u64 = x & 0xffff;
+        val y:    u64 = bcd ^ a;
+        val zero: u64 = ~(((y & 0x7777) + 0x7777) | y) & 0x8888;
+        val m:    u64 = ((zero >> 3) * 0xf) & (x >> 16);
+        val r:    u64 = (bcd & ~m) | (b & m);
+        val t:    u64 = (r & 0x0f0f) + ((r >> 4) & 0x0f0f) * 10;
+        ret (t & 0xff) + (t >> 8) * 100;
+    }
+}
+
+# the walk's state: the queue of values found, the level being pressed and what is known
+rec Walk {
+    seen: [SPACE]u8;
+    q:    [SPACE + 1]u16;  # one spare, written past the last value and never counted
+    tail: usize;
+    sum:  u64;
+}
+
+# press one button on every value of a level, queueing the new ones
+fun sweep($op: u8, k: *Button, w: *Walk, lo: usize, hi: usize) {
+    var a: u64 = k.a;
+    var b: u64 = k.b;
+    $if (op == SWAP) {
+        a = a * 0x1111;
+        b = b * 0x1111;
+    }
+    val shift: u64 = k.shift;
+    val recip: u64 = k.recip;
+
+    var t: usize = w.tail;
+    var j: usize = lo;
+    for (j < hi) {
+        val v: u64 = w.q[j]::u64;
+        var x: u64 = step(op, a, b, shift, recip, v);
+
+        # past four digits the button does nothing, which leaves v, already seen.
+        # only append, multiply and octal can grow a value
+        $if (op == APPEND || op == MUL || op == OCT) {
+            val fits: u64 = 0 - (x <= LIMIT)::u64;
+            x = (x & fits) | (v & ~fits);
+        }
+
+        val fresh: u64 = 1 - w.seen[x]::u64;
+        w.seen[x] = 1;
+        w.q[t]    = x::u16;
+        t         = t + fresh::usize;
+        j         = j + 1;
+    }
+    w.tail = t;
+}
+
+pub fun part1(input: View) Answer {
+    var p: Panel;
+    if (!panel(input, ?p)) { ret Answer.none{}; }
+
+    # an open-addressed table of value + 1, twice the most values three presses make
+    var cap:  usize = 2;
+    val most: usize = 1 + p.n + p.n * p.n + p.n * p.n * p.n;
+    for (cap < 2 * most) { cap = cap * 2; }
+    val made: res[*u64, allo.Error] = allo.zallocate[u64](util.alloc(), cap + 2 * most);
+    if (sel made.err) { ret Answer.none{}; }
+    val table: *u64 = made.ok;
+    fin { allo.deallocate[u64](util.alloc(), table, cap + 2 * most); }
+
+    # the levels live after the table: the values of one level, then the next
+    val level: *u64  = ?table[cap];
+    var sum:   u64   = 0;
+    var lo:    usize = 0;
+    var hi:    usize = 1;
+    level[0] = 0;
+    table[0] = 1;  # 0 hashes to slot 0
+
+    var depth: u8 = 0;
+    for (depth < 3) {
+        fin { depth = depth + 1; }
+        var t: usize = hi;
+        var j: usize = lo;
+        for (j < hi) {
+            fin { j = j + 1; }
+            var i: usize = 0;
+            for (i < p.n) {
+                fin { i = i + 1; }
+                val x: u64 = press(level[j], ?p.keys[i]);
+
+                var slot: usize = ((x * 0x9e3779b97f4a7c15) >> 40)::usize & (cap - 1);
+                for (table[slot] != 0 && table[slot] != x + 1) { slot = (slot + 1) & (cap - 1); }
+                if (table[slot] != 0) { cnt; }
+
+                table[slot] = x + 1;
+                sum         = sum + x;
+                level[t]    = x;
+                t           = t + 1;
+            }
+        }
+        lo = hi;
+        hi = t;
+    }
+
+    ret Answer.int{sum::i64};
+}
+
+pub fun part2(input: View) Answer {
+    var p: Panel;
+    if (!panel(input, ?p)) { ret Answer.none{}; }
+
+    var i: usize = 0;
+    for (i < p.n) {
+        fin { i = i + 1; }
+        if (p.keys[i].op == SWAP || p.keys[i].op == OCT) { digits_ready(); }
+    }
+
+    var w: Walk;
+    w.seen[0] = 1;
+    w.tail    = 1;
+
+    # each level is pressed button by button, its new values forming the next level
+    var lo: usize = 0;
+    var hi: usize = 1;
+    for (lo < hi) {
+        i = 0;
+        for (i < p.n) {
+            fin { i = i + 1; }
+            val k:  *Button = ?p.keys[i];
+            val op: u8      = k.op;
+            if (op == APPEND) {
+                # an A past four digits never shows
+                if (k.a <= LIMIT) { sweep(APPEND, k, ?w, lo, hi); }
+            }
+            or (op == MUL) {
+                # past LIMIT only 0 survives a multiply, and 0 is seen
+                if (k.a <= LIMIT) { sweep(MUL, k, ?w, lo, hi); }
+            }
+            or (op == DIV)  { sweep(DIV, k, ?w, lo, hi); }
+            or (op == SWAP) { sweep(SWAP, k, ?w, lo, hi); }
+            or (op == OCT)  { sweep(OCT, k, ?w, lo, hi); }
+            or              { sweep(BKSP, k, ?w, lo, hi); }
+        }
+        lo = hi;
+        hi = w.tail;
+    }
+
+    # every value is queued exactly once, when it is first seen
+    var sum: u64 = 0;
+    i = 0;
+    for (i < w.tail) {
+        sum = sum + w.q[i]::u64;
+        i   = i + 1;
+    }
+    ret Answer.int{sum::i64};
+}
+
+#[testing]
+val EXAMPLE: *u8 = "[9] [*9] [/2] [1->9] [oct] [bksp]";
+
+#[testing]
+fun got(a: Answer) i64 {
+    if (sel a.int) { ret a.int; }
+    ret 0 - 1;
+}
+
+test p01 {
+    if (got(part1(util.view(EXAMPLE))) != 4268) { ret 1; }
+}
+
+test p02 {
+    if (got(part2(util.view(EXAMPLE))) != 35332647) { ret 1; }
+}
+
+# the four-digit presses agree with the general ones on every value the screen holds
+test step__matches_press {
+    digits_ready();
+    var p: Panel;
+    if (!panel(util.view("[7] [12] [*5] [*9] [/3] [/7] [1->9] [0->5] [9->0] [oct] [bksp]"), ?p)) { ret 1; }
+
+    var i: usize = 0;
+    for (i < p.n) {
+        fin { i = i + 1; }
+        val k: *Button = ?p.keys[i];
+        val a: u64     = k.a;
+        val b: u64     = k.b;
+        var v: u64     = 0;
+        for (v <= LIMIT) {
+            fin { v = v + 1; }
+            var r: u64 = 0;
+            if (k.op == APPEND) { r = step(APPEND, a, b, k.shift, k.recip, v); }
+            or (k.op == MUL)    { r = step(MUL, a, b, k.shift, k.recip, v); }
+            or (k.op == DIV)    { r = step(DIV, a, b, k.shift, k.recip, v); }
+            or (k.op == SWAP)   { r = step(SWAP, a * 0x1111, b * 0x1111, k.shift, k.recip, v); }
+            or (k.op == OCT)    { r = step(OCT, a, b, k.shift, k.recip, v); }
+            or                  { r = step(BKSP, a, b, k.shift, k.recip, v); }
+
+            val want: u64 = press(v, k);
+            if (want <= LIMIT && r != want) { ret 2; }
+            if (want > LIMIT && r <= LIMIT) { ret 3; }
+        }
+    }
+}
