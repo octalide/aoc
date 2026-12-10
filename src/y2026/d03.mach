@@ -55,8 +55,6 @@ pub fun part1(input: View) Answer {
         }
     }
 
-    print.printf("count: {}\n", count);
-
     ret Answer.uint{count};
 }
 
@@ -125,8 +123,6 @@ pub fun part2(input: View) Answer {
             }
         }
     }
-
-    print.printf("count: {}\n", count);
 
     ret Answer.uint{count};
 }
