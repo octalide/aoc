@@ -61,7 +61,74 @@ pub fun part1(input: View) Answer {
 }
 
 pub fun part2(input: View) Answer {
-    ret Answer.none{};
+    var grid: util.Grid = util.grid(input);
+
+    var count: u64 = 0;
+
+    var pos: Pos;
+    for (pos.y < grid.h) {
+        fin { pos.y = pos.y + 1; }
+
+        pos.x = 0;  # reset pos.x every row
+        for (pos.x < grid.w) {
+            fin { pos.x = pos.x + 1; }
+
+            # can only get a square if current pos is a tree
+            if (is_tree(pos, ?grid)) {
+                var v1: Pos;
+                var v2: Pos;
+                var v3: Pos;
+
+                var ox: i64;
+                var oy: i64;
+
+                var max: i64 = grid.w;
+                if (grid.h > max) { max = grid.h; }
+
+                # try every side vector (ox, oy) leaving pos, with ox >= 1 and oy >= 0.
+                # a square's four sides are one vector turned 0, 90, 180 and 270
+                # degrees, and exactly one of those lands in that quarter, so each
+                # square is counted once, from one corner.
+                # neither component can reach the grid's larger dimension
+                for (oy < max) {
+                    fin { oy = oy + 1; }
+
+                    ox = 1;  # reset
+                    for (ox < max) {
+                        fin { ox = ox + 1; }
+
+                        # next corner along the side vector (ox, oy)
+                        v1.x = pos.x + ox;
+                        v1.y = pos.y + oy;
+
+                        # opposite corner, both sides added
+                        v2.x = pos.x + (ox - oy);
+                        v2.y = pos.y + (ox + oy);
+
+                        # previous corner, the side vector turned 90 degrees
+                        v3.x = pos.x - oy;
+                        v3.y = pos.y + ox;
+
+                        # check that each non-pos vertex is in bounds
+                        if (!util.in_bounds(?grid, v1.x, v1.y)) { brk; }
+                        if (!util.in_bounds(?grid, v3.x, v3.y)) { brk; }
+                        if (!util.in_bounds(?grid, v2.x, v2.y)) { brk; }
+
+                        val v0_t: bool = is_tree(pos, ?grid);
+                        val v1_t: bool = is_tree(v1, ?grid);
+                        val v2_t: bool = is_tree(v2, ?grid);
+                        val v3_t: bool = is_tree(v3, ?grid);
+
+                        if (v0_t && v1_t && v2_t && v3_t) { count = count + 1; }
+                    }
+                }
+            }
+        }
+    }
+
+    print.printf("count: {}\n", count);
+
+    ret Answer.uint{count};
 }
 
 # the puzzle's examples, one square count each
@@ -206,6 +273,125 @@ test p01 {
     ret failed;
 }
 
+# rotated squares allowed, one count each
+#[testing]
+val PX0: str =
+    \\#...#
+    \\.....
+    \\.....
+    \\.....
+    \\#...#
+;
+
+#[testing]
+val PX1: str =
+    \\.#...
+    \\....#
+    \\.....
+    \\#....
+    \\...#.
+;
+
+#[testing]
+val PX2: str =
+    \\..#..
+    \\.....
+    \\#...#
+    \\.....
+    \\..#..
+;
+
+#[testing]
+val PX3: str =
+    \\....#..
+    \\.......
+    \\#......
+    \\.......
+    \\......#
+    \\.......
+    \\..#....
+;
+
+#[testing]
+val PX4: str =
+    \\#..#..#
+    \\.......
+    \\.......
+    \\#..#..#
+    \\.......
+    \\.......
+    \\#..#..#
+;
+
+#[testing]
+val PX5: str =
+    \\..#....
+    \\....#..
+    \\.#....#
+    \\...#...
+    \\#....#.
+    \\..#....
+    \\....#..
+;
+
+#[testing]
+val PX6: str =
+    \\#.###
+    \\.##.#
+    \\##.##
+    \\.#.#.
+    \\.##.#
+;
+
+#[testing]
+val PX7: str =
+    \\#######
+    \\#######
+    \\#######
+    \\#######
+    \\#######
+    \\#######
+    \\#######
+;
+
+#[testing]
+val EXAMPLES_P2: [_]set = [_]set{
+    set{input: PX0, want: 1},
+    set{input: PX1, want: 1},
+    set{input: PX2, want: 1},
+    set{input: PX3, want: 1},
+    set{input: PX4, want: 6},
+    set{input: PX5, want: 6},
+    set{input: PX6, want: 5},
+    set{input: PX7, want: 196}
+};
+
+# count the examples whose answer is missing or wrong
 test p02 {
-    ret 1;
+    var failed: i32 = 0;
+    var i:      i32 = 0;
+
+    $each e in EXAMPLES_P2 {
+        val a: Answer = part2(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) {
+                print.printf("example {}: got {} want {}\n", i, a.uint, e.want);
+                failed = failed + 1;
+            }
+        }
+        or (sel a.int) {
+            if (a.int != e.want::i64) {
+                print.printf("example {}: got {} want {}\n", i, a.int, e.want);
+                failed = failed + 1;
+            }
+        }
+        or {
+            print.printf("example {}: no answer, want {}\n", i, e.want);
+            failed = failed + 1;
+        }
+
+        i = i + 1;
+    }
+
+    ret failed;
 }
