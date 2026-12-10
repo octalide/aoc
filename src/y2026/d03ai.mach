@@ -37,10 +37,11 @@ use std.types.view.View;
 val TREE: u8 = '#';
 
 # instructions per step of each loop, counted in the release assembly for
-# x86-64-v2, where popcount is one instruction. a word of the bits way costs
-# WORD_DEAD when its first pair is empty and WORD_LIVE more when it is not
+# the baseline x86-64, where popcount is a software sequence. a word of the
+# bits way costs WORD_DEAD when its first pair is empty and WORD_LIVE more
+# when it is not
 val WORD_DEAD: u64 = 26;
-val WORD_LIVE: u64 = 41;
+val WORD_LIVE: u64 = 60;
 val ROW_COST:  u64 = 70;
 val PAIR_COST: u64 = 27;
 

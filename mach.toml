@@ -9,7 +9,6 @@ work = "out/{target.name}/{profile.name}"
 arch = "x86_64"
 sys  = "linux"
 abi  = "sysv64"
-isa  = "x86-64-v2"
 
 [target.linux-aarch64]
 arch = "aarch64"
@@ -26,7 +25,6 @@ arch = "x86_64"
 sys  = "darwin"
 env  = "macos"
 abi  = "sysv64"
-isa  = "x86-64-v2"
 
 [target.darwin-aarch64]
 arch = "aarch64"
@@ -39,7 +37,6 @@ arch = "x86_64"
 sys  = "windows"
 env  = "msvc"
 abi  = "win64"
-isa  = "x86-64-v2"
 
 [artifact.aoc]
 kind = "bin"
