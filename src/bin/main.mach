@@ -40,12 +40,14 @@ use std.runtime;
 use y2026_01:   aoc.y2026.d01;
 use y2026_01ai: aoc.y2026.d01ai;
 use y2026_02:   aoc.y2026.d02;
+use y2026_02ai: aoc.y2026.d02ai;
 use y2026_03:   aoc.y2026.d03;
 
 val DAYS: [_]Day = [_]Day{
     Day{year: 2026, day: 1, part1: y2026_01.part1, part2: y2026_01.part2},
     Day{year: 2026, day: 1, author: Author.ai{}, part1: y2026_01ai.part1, part2: y2026_01ai.part2},
     Day{year: 2026, day: 2, part1: y2026_02.part1, part2: y2026_02.part2},
+    Day{year: 2026, day: 2, author: Author.ai{}, part1: y2026_02ai.part1, part2: y2026_02ai.part2},
     Day{year: 2026, day: 3, part1: y2026_03.part1, part2: y2026_03.part2},
 };
 

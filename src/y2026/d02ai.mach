@@ -1,0 +1,157 @@
+# 2026 day 2, written by ai to play along
+#
+# the six colour letters differ in their low five bits, so a 32 entry table
+# turns a byte into its colour with one load. part 1 is a single pass. part 2
+# only needs how many of each colour there are: standing on a colour, the
+# best move is that colour again, so the robot spends every one of them at
+# distance 6 before stepping back to the nearest colour it still has. that
+# visits each colour at most once, six jumps whatever the input's length.
+
+use aoc.registrar.Answer;
+use aoc.util;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+val NONE: u8 = 255;
+
+# a byte's colour from its low five bits: b 2, g 7, o 15, r 18, v 22, y 25
+val COLOUR: [32]u8 = [32]u8{
+    255, 255, 4, 255, 255, 255, 255, 3,
+    255, 255, 255, 255, 255, 255, 255, 1,
+    255, 255, 0, 255, 255, 255, 5, 255,
+    255, 2, 255, 255, 255, 255, 255, 255,
+};
+
+# each colour's letter, to reject bytes that only share its low bits
+val LETTERS: str = "roygbv";
+
+# the colour of a byte
+# ---
+# c:   the byte
+# ret: its colour, or NONE for anything that is not a colour letter
+fun colour(c: u8) u8 {
+    val e: u8 = COLOUR[c & 31];
+    if (e == NONE || LETTERS[e] != c) { ret NONE; }
+
+    ret e;
+}
+
+# the distance the program travels as written
+pub fun part1(input: View) Answer {
+    var steps: u64 = 0;
+    var pos:   u64 = 0;
+
+    var i: usize = 0;
+    for (i < input.len) {
+        val c: u8 = input.data[i];
+        i = i + 1;
+
+        val e: u8 = colour(c);
+        if (e == NONE) {
+            if (c == '\n') { cnt; }
+            ret Answer.none{};
+        }
+
+        # forward distance, with standing still read as a full lap
+        steps = steps + (e::u64 + 11 - pos) % 6 + 1;
+        pos   = e::u64;
+    }
+
+    ret Answer.uint{steps};
+}
+
+# the distance the program travels rearranged so every move is the longest
+pub fun part2(input: View) Answer {
+    var left: [6]u64;
+
+    var i: usize = 0;
+    for (i < input.len) {
+        val c: u8 = input.data[i];
+        i = i + 1;
+
+        val e: u8 = colour(c);
+        if (e == NONE) {
+            if (c == '\n') { cnt; }
+            ret Answer.none{};
+        }
+
+        left[e] = left[e] + 1;
+    }
+
+    var dist: u64   = 0;
+    var pos:  usize = 0;
+    for {
+        # every instruction for the colour underfoot is a full lap
+        dist      = dist + 6 * left[pos];
+        left[pos] = 0;
+
+        # then the nearest colour behind that still has instructions
+        var back: usize = 1;
+        for (back < 6 && left[(pos + 6 - back) % 6] == 0) { back = back + 1; }
+        if (back == 6) { brk; }
+
+        pos       = (pos + 6 - back) % 6;
+        dist      = dist + (6 - back)::u64;
+        left[pos] = left[pos] - 1;
+    }
+
+    ret Answer.uint{dist};
+}
+
+#[testing]
+rec set {
+    input: str;
+    want:  u64;
+}
+
+#[testing]
+val EXAMPLES_P1: [_]set = [_]set{
+    set{input: "obbvb", want: 16},
+    set{input: "roygbv", want: 11},
+    set{input: "vbgyor", want: 30},
+    set{input: "vvvvvv", want: 35}
+};
+
+#[testing]
+val EXAMPLES_P2: [_]set = [_]set{
+    set{input: "rybryb", want: 32},
+    set{input: "vrvbvg", want: 33},
+    set{input: "groovyyoyo", want: 55},
+    set{input: "roygbvroygbvroygbv", want: 103}
+};
+
+test p01 {
+    var failed: i32 = 0;
+    $each e in EXAMPLES_P1 {
+        val a: Answer = part1(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) { failed = failed + 1; }
+        }
+        or { failed = failed + 1; }
+    }
+
+    ret failed;
+}
+
+test p02 {
+    var failed: i32 = 0;
+    $each e in EXAMPLES_P2 {
+        val a: Answer = part2(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) { failed = failed + 1; }
+        }
+        or { failed = failed + 1; }
+    }
+
+    ret failed;
+}
+
+test rejects_other_bytes {
+    # '2' shares r's low five bits
+    val a: Answer = part1(util.view("ro2"));
+    if (!sel a.none) { ret 1; }
+
+    val b: Answer = part2(util.view("roX"));
+    if (!sel b.none) { ret 2; }
+}
