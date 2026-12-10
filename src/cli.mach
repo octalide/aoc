@@ -1,14 +1,19 @@
-# the command line: aoc run, fetch or submit, filtered by year and day
+# the command line: aoc run, fetch or submit, filtered by year, day and author
 #
 # the commands and flags are declared as std.args records, which parse reads
 # the arguments against and help renders the pages from. read turns a line
 # into a Request, answering help and refusals itself.
 
+use std.types.bool.bool;
 use std.types.bool.false;
+use std.types.bool.true;
+use std.types.option.opt;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.view.View;
 
+use aoc.registrar;
+use aoc.registrar.Author;
 use aoc.registrar.Filter;
 use aoc.util;
 use std.args;
@@ -45,14 +50,15 @@ pub rec Request {
     part:   u8;
 }
 
-val F_HELP: Flag = Flag{long: "help", short: 'h', value: nil, repeat: false, negatable: false, help: "show this help"};
-val F_YEAR: Flag = Flag{long: "year", short: 'y', value: "year", repeat: false, negatable: false, help: "the event year, every year when absent"};
-val F_DAY:  Flag = Flag{long: "day", short: 'd', value: "day", repeat: false, negatable: false, help: "the puzzle day, every day when absent"};
-val F_PART: Flag = Flag{long: "part", short: 'p', value: "part", repeat: false, negatable: false, help: "the part, 1 or 2"};
+val F_HELP:   Flag = Flag{long: "help", short: 'h', value: nil, repeat: false, negatable: false, help: "show this help"};
+val F_YEAR:   Flag = Flag{long: "year", short: 'y', value: "year", repeat: false, negatable: false, help: "the event year, every year when absent"};
+val F_DAY:    Flag = Flag{long: "day", short: 'd', value: "day", repeat: false, negatable: false, help: "the puzzle day, every day when absent"};
+val F_AUTHOR: Flag = Flag{long: "author", short: 'a', value: "author", repeat: false, negatable: false, help: "human or ai, every author when absent"};
+val F_PART:   Flag = Flag{long: "part", short: 'p', value: "part", repeat: false, negatable: false, help: "the part, 1 or 2"};
 
 val NONE:         Slice[str]      = Slice[str]{data: nil, size: 0};
 val LEAF:         Slice[*Command] = Slice[*Command]{data: nil, size: 0};
-val FILTER_FLAGS: [3]*Flag        = [3]*Flag{?F_YEAR, ?F_DAY, ?F_HELP};
+val FILTER_FLAGS: [4]*Flag        = [4]*Flag{?F_YEAR, ?F_DAY, ?F_AUTHOR, ?F_HELP};
 val SUBMIT_FLAGS: [4]*Flag        = [4]*Flag{?F_YEAR, ?F_DAY, ?F_PART, ?F_HELP};
 val ROOT_FLAGS:   [1]*Flag        = [1]*Flag{?F_HELP};
 
@@ -61,7 +67,7 @@ val RUN: Command = Command{
     aliases:     NONE,
     help:        "solve the days the filters match, on their saved inputs",
     usage:       "",
-    flags:       Slice[*Flag]{data: ?FILTER_FLAGS[0], size: 3},
+    flags:       Slice[*Flag]{data: ?FILTER_FLAGS[0], size: 4},
     commands:    LEAF,
     operand_min: 0,
     operand_max: 0,
@@ -72,7 +78,7 @@ val FETCH: Command = Command{
     aliases:     NONE,
     help:        "download the inputs the matching days are missing",
     usage:       "",
-    flags:       Slice[*Flag]{data: ?FILTER_FLAGS[0], size: 3},
+    flags:       Slice[*Flag]{data: ?FILTER_FLAGS[0], size: 4},
     commands:    LEAF,
     operand_min: 0,
     operand_max: 0,
@@ -117,7 +123,10 @@ pub fun read(argc: i64, argv: **u8) Request {
     val part: i64 = number(?p, ?F_PART, 1, 2);
     if (year < 0 || day < 0 || part < 0) { ret exit(2); }
 
-    var r: Request = Request{filter: Filter{year: year::u16, day: day::u8}, part: part::u8};
+    var by: opt[Author];
+    if (!author(?p, ?by)) { ret exit(2); }
+
+    var r: Request = Request{filter: Filter{year: year::u16, day: day::u8, author: by}, part: part::u8};
     if (p.command == ?RUN)   { r.action = Action.run{}; }
     or (p.command == ?FETCH) { r.action = Action.fetch{}; }
     or                       { r.action = Action.submit{}; }
@@ -153,6 +162,22 @@ fun page(p: *Parsed) i64 {
     if (args.given(p, ?F_HELP)) { ret 0; }
 
     ret 2;
+}
+
+# the author the author flag gives
+# ---
+# p:   the parsed line
+# out: receives the author, or none when the flag is absent
+# ret: false after reporting a name no author has
+fun author(p: *Parsed, out: *opt[Author]) bool {
+    val given: str = args.value(p, ?F_AUTHOR);
+    if (given == nil) { ret true; }
+
+    @out = registrar.author(util.view(given));
+    if (sel out.some) { ret true; }
+
+    print.eprintlnf("aoc: --author takes human or ai, not '{}'", given);
+    ret false;
 }
 
 # the number a flag gives

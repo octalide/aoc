@@ -53,6 +53,17 @@ pub fun save_input(a: *allo.Allocator, year: u16, day: u8, input: View) bool {
     ret write(a, year, path(a, INPUT, year, day), input);
 }
 
+# the answer the site accepted for a part
+# ---
+# a:    allocator for the path and the answer
+# year: the event year
+# day:  the puzzle day
+# part: 1 or 2
+# ret:  the answer, or none when the part is not solved
+pub fun accepted(a: *allo.Allocator, year: u16, day: u8, part: u8) opt[View] {
+    ret read(a, path(a, ANSWER, year, day, part));
+}
+
 # whether the site accepted an answer for a part
 # ---
 # a:    allocator for the path
@@ -61,7 +72,7 @@ pub fun save_input(a: *allo.Allocator, year: u16, day: u8, input: View) bool {
 # part: 1 or 2
 # ret:  an accepted answer is saved
 pub fun solved(a: *allo.Allocator, year: u16, day: u8, part: u8) bool {
-    val got: opt[View] = read(a, path(a, ANSWER, year, day, part));
+    val got: opt[View] = accepted(a, year, day, part);
     ret sel got.some;
 }
 

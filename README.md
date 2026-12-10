@@ -32,17 +32,37 @@ mach run . -- <command> [options]
 | command  | does                                                    |
 |----------|---------------------------------------------------------|
 | `fetch`  | download missing inputs for the matching days           |
-| `run`    | solve the matching days on their saved inputs           |
-| `submit` | send one part's answer, never resending an accepted one |
+| `run`    | solve, check and time the matching days on their saved inputs |
+| `submit` | send one part of the human answer, never resending an accepted one |
 
-`-y/--year` and `-d/--day` filter the days, and every registered day matches
-when they are absent. `submit` needs `--year`, `--day` and `--part`.
+`-y/--year`, `-d/--day` and `-a/--author` (`human` or `ai`) filter the days,
+and every registered day matches when they are absent. `submit` needs
+`--year`, `--day` and `--part`.
 
 ```sh
 aoc fetch -y 2026 -d 3
 aoc run -y 2026 -d 3
+aoc run -a human
 aoc submit -y 2026 -d 3 -p 1
 ```
+
+`run` prints a block per puzzle and a row per author and part: the answer,
+whether it matches the answer the site accepted (`right`, `wrong`, or `-`
+until one is saved), and how long the part took on the monotonic clock:
+
+```
+2026 day 3
+  human  part 1  380               right    2.68ms
+  human  part 2  1980              right    76.9ms
+```
+
+## Playing along
+
+Every puzzle can have a second, AI-written solution in `src/y<year>/d<NN>ai.mach`,
+registered as its own `Day` with `author: Author.ai{}`. It is written only
+after the human solution is in, aims for the fastest possible answer, and
+shows up beside the human one in `run`. `submit` only ever sends the human
+answer.
 
 Tests run every day's examples:
 
@@ -61,6 +81,7 @@ mach test .
 | `src/registrar.mach`   | the solver contract and day filters                    |
 | `src/util.mach`        | parsing helpers for lines, fields, integers and grids  |
 | `src/y<year>/d<NN>.mach` | one day's solution and its example tests             |
+| `src/y<year>/d<NN>ai.mach` | the same day solved by AI, playing along           |
 | `input/<year>/`        | `dNN.txt` inputs and `dNN.partN` accepted answers (ignored) |
 
 ## Adding a day
@@ -68,5 +89,6 @@ mach test .
 1. Create `src/y<year>/d<NN>.mach` exposing `part1` and `part2`, each
    `fun(input: View) Answer`. Return `Answer.none{}` until a part is solved.
 2. Import it in `src/bin/main.mach` and add a `Day{...}` row to `DAYS`.
+   `author` defaults to human.
 3. Add the puzzle's examples as tests in the day's file.
 4. `aoc fetch`, then `aoc run` and `aoc submit` as it comes together.

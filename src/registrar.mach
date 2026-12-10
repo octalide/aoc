@@ -1,15 +1,20 @@
 # the solver contract and the filters commands pick days by
 #
 # a day is two parts, each a function from the whole puzzle input to its
-# answer. main lists every day in one constant table, and a command walks the
+# answer, and the author who wrote them. main lists every day in one constant
+# table, where a puzzle may appear once per author, and a command walks the
 # days its filter matches with select and next.
 
 use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.option.opt;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.view.View;
 
+use aoc.util;
 use allo: std.allocator;
 use std.collections.slice.Slice;
 use std.format;
@@ -28,29 +33,42 @@ pub tag Answer: u8 {
     text: str;
 }
 
+# who wrote a day's solution
+# ---
+# human: the person playing, and the only author whose answers are submitted
+# ai:    an assistant playing along on the same puzzles
+pub tag Author: u8 {
+    human;
+    ai;
+}
+
 # one part of a day: the puzzle input in, its answer out
 pub def Part: fun(View) Answer;
 
 # a day in the table
 # ---
-# year:  the event year
-# day:   the puzzle day, from 1
-# part1: the first part
-# part2: the second part
+# year:   the event year
+# day:    the puzzle day, from 1
+# author: who wrote it, human when left out
+# part1:  the first part
+# part2:  the second part
 pub rec Day {
-    year:  u16;
-    day:   u8;
-    part1: Part;
-    part2: Part;
+    year:   u16;
+    day:    u8;
+    author: Author;
+    part1:  Part;
+    part2:  Part;
 }
 
 # the days a command applies to, a zero field matching any value
 # ---
-# year: the event year, or 0
-# day:  the puzzle day, or 0
+# year:   the event year, or 0
+# day:    the puzzle day, or 0
+# author: the author, or none
 pub rec Filter {
-    year: u16;
-    day:  u8;
+    year:   u16;
+    day:    u8;
+    author: opt[Author];
 }
 
 # a walk over the days a filter matches
@@ -78,7 +96,36 @@ pub fun exact(f: Filter) bool {
 # d:   the day
 # ret: every field the filter gives agrees with the day
 pub fun matches(f: Filter, d: *Day) bool {
-    ret (f.year == 0 || f.year == d.year) && (f.day == 0 || f.day == d.day);
+    if (f.year != 0 && f.year != d.year) { ret false; }
+    if (f.day != 0 && f.day != d.day)    { ret false; }
+    if (sel f.author.some)               { ret same(f.author.some, d.author); }
+
+    ret true;
+}
+
+# whether two authors are the same
+pub fun same(x: Author, y: Author) bool {
+    if (sel x.human) { ret sel y.human; }
+
+    ret sel y.ai;
+}
+
+# an author's name, as the command line spells it
+pub fun name(who: Author) str {
+    if (sel who.human) { ret "human"; }
+
+    ret "ai";
+}
+
+# the author a name spells
+# ---
+# s:   the name
+# ret: the author, or none for a name no author has
+pub fun author(s: View) opt[Author] {
+    if (util.is(s, "human")) { ret opt[Author].some{Author.human{}}; }
+    if (util.is(s, "ai"))    { ret opt[Author].some{Author.ai{}}; }
+
+    ret opt[Author].none{};
 }
 
 # start a walk over the days a filter matches
@@ -145,24 +192,47 @@ fun unsolved(input: View) Answer {
 }
 
 #[testing]
-val TABLE: [3]Day = [3]Day{
+val TABLE: [4]Day = [4]Day{
     Day{year: 2025, day: 1, part1: unsolved, part2: unsolved},
     Day{year: 2026, day: 1, part1: unsolved, part2: unsolved},
     Day{year: 2026, day: 2, part1: unsolved, part2: unsolved},
+    Day{year: 2026, day: 2, author: Author.ai{}, part1: unsolved, part2: unsolved},
 };
 
 test next__walks_matches_in_order {
-    val days: Slice[Day] = Slice[Day]{data: ?TABLE[0], size: 3};
+    val days: Slice[Day] = Slice[Day]{data: ?TABLE[0], size: 4};
 
     var m: Match = select(days, Filter{year: 2026});
     var n: usize = 0;
     for (next(?m) != nil) { n = n + 1; }
-    if (n != 2) { ret 1; }
+    if (n != 3) { ret 1; }
 
-    m = select(days, Filter{day: 2});
+    m = select(days, Filter{day: 2, author: opt[Author].some{Author.human{}}});
     val d: *Day = next(?m);
     if (d == nil || d.year != 2026) { ret 2; }
     if (next(?m) != nil)            { ret 3; }
+}
+
+test next__filters_by_author {
+    val days: Slice[Day] = Slice[Day]{data: ?TABLE[0], size: 4};
+
+    var m: Match = select(days, Filter{author: opt[Author].some{Author.ai{}}});
+    val d: *Day  = next(?m);
+    if (d == nil || d.day != 2 || !sel d.author.ai) { ret 1; }
+    if (next(?m) != nil)                            { ret 2; }
+}
+
+test author__reads_each_name {
+    val h: opt[Author] = author(util.view("human"));
+    if (!sel h.some)       { ret 1; }
+    if (!sel h.some.human) { ret 2; }
+
+    val a: opt[Author] = author(util.view("ai"));
+    if (!sel a.some)    { ret 3; }
+    if (!sel a.some.ai) { ret 4; }
+
+    val bad: opt[Author] = author(util.view("robot"));
+    if (sel bad.some) { ret 5; }
 }
 
 test text__spells_each_answer {

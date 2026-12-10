@@ -1,8 +1,9 @@
 # aoc: run, fetch and submit advent of code solutions
 #
-# every day this build knows is a line in DAYS. a command walks the days its
-# filter matches: run solves them on their saved inputs, fetch downloads the
-# inputs they lack, and submit sends one part's answer.
+# every day this build knows is a line in DAYS, once per author. a command
+# walks the days its filter matches: run solves and times them on their saved
+# inputs, fetch downloads the inputs they lack, and submit sends one part of
+# the human's answer.
 
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -17,6 +18,7 @@ use aoc.client;
 use aoc.client.Verdict;
 use aoc.registrar;
 use aoc.registrar.Answer;
+use aoc.registrar.Author;
 use aoc.registrar.Day;
 use aoc.registrar.Filter;
 use aoc.registrar.Match;
@@ -24,7 +26,14 @@ use aoc.registrar.Part;
 use aoc.store;
 use aoc.util;
 use allo: std.allocator;
+use std.chrono.duration.Duration;
+use std.chrono.duration.MICROSECOND;
+use std.chrono.duration.MILLISECOND;
+use std.chrono.duration.SECOND;
+use std.chrono.time;
 use std.collections.slice.Slice;
+use std.format;
+use std.format.FormatError;
 use std.print;
 use std.runtime;
 
@@ -61,7 +70,17 @@ fun run(a: *allo.Allocator, f: Filter) i64 {
     var d: *Day  = registrar.next(?m);
     if (d == nil) { ret fail("no day in the table matches"); }
 
+    # a heading for each puzzle, over one block of rows per author
+    var year: u16 = 0;
+    var day:  u8  = 0;
     for (d != nil) {
+        if (d.year != year || d.day != day) {
+            if (year != 0) { print.println(""); }
+            print.printlnf("{} day {}", d.year, d.day);
+            year = d.year;
+            day  = d.day;
+        }
+
         solve(a, d);
         d = registrar.next(?m);
     }
@@ -69,30 +88,98 @@ fun run(a: *allo.Allocator, f: Filter) i64 {
     ret 0;
 }
 
-# print a day's answers
+# print a day's answers, a row for each part, each checked and timed
 # ---
 # a: allocator for the input and answers
 # d: the day
 fun solve(a: *allo.Allocator, d: *Day) {
-    print.printf("{} day {:2}  ", d.year, d.day);
-
     val input: opt[View] = store.input(a, d.year, d.day);
     if (!sel input.some) {
-        print.printlnf("no input, aoc fetch -y {} -d {}", d.year, d.day);
+        print.printlnf("  {:<5}  no input, aoc fetch -y {} -d {}", registrar.name(d.author), d.year, d.day);
         ret;
     }
 
-    val one: str = shown(a, d.part1(input.some));
-    val two: str = shown(a, d.part2(input.some));
-    print.printlnf("part 1: {}  part 2: {}", one, two);
+    report(a, d, 1, input.some);
+    report(a, d, 2, input.some);
 }
 
-# an answer for printing, a dash for none
-fun shown(a: *allo.Allocator, ans: Answer) str {
-    val t: str = registrar.text(a, ans);
-    if (t == nil) { ret "-"; }
+# run one part and print a row of its answer, its verdict and its time
+#
+# the verdict compares against the answer the site accepted: right or
+# wrong, or a dash when either side has no answer
+# ---
+# a:     allocator for the answers and text
+# d:     the day
+# part:  1 or 2
+# input: the puzzle input
+fun report(a: *allo.Allocator, d: *Day, part: u8, input: View) {
+    val solver: Part = registrar.part(d, part);
 
-    ret t;
+    val start: time.InstantClock = time.instant();
+    val ans:   Answer            = solver(input);
+    val took:  time.Elapsed      = elapsed(start);
+
+    val t: str = registrar.text(a, ans);
+
+    var verdict: str       = "-";
+    val want:    opt[View] = store.accepted(a, d.year, d.day, part);
+    if (sel want.some) {
+        if (t != nil && util.equal(util.view(t), util.trim(want.some))) { verdict = "right"; }
+        or (t != nil)                                                   { verdict = "wrong"; }
+    }
+
+    var shown: str = t;
+    if (shown == nil) { shown = "-"; }
+
+    var clock: str = "-";
+    if (sel took.ok) { clock = clocked(a, took.ok); }
+
+    print.printlnf("  {:<5}  part {}  {:<16}  {:<5}  {:8}", registrar.name(d.author), part, shown, verdict, clock);
+}
+
+# the time since a clock reading, failing when either reading failed
+fun elapsed(start: time.InstantClock) time.Elapsed {
+    if (sel start.err) { ret time.Elapsed.err{start.err}; }
+
+    ret time.elapsed(start.ok);
+}
+
+# a duration to three significant figures in the unit that fits it
+#
+# std's format_duration truncates to whole units, which flattens the
+# microsecond differences between solutions that this report exists to show
+# ---
+# a:   allocator for the text
+# d:   the duration
+# ret: the text, or a dash when it could not be made
+fun clocked(a: *allo.Allocator, d: Duration) str {
+    if (d < MICROSECOND) { ret spelled(format.sprint(a, "{}ns", d)); }
+
+    var unit:   Duration = MICROSECOND;
+    var suffix: str      = "us";
+    if (d >= SECOND) {
+        unit   = SECOND;
+        suffix = "s";
+    }
+    or (d >= MILLISECOND) {
+        unit   = MILLISECOND;
+        suffix = "ms";
+    }
+
+    val whole: Duration = d / unit;
+    val rest:  Duration = d % unit;
+
+    if (whole >= 100) { ret spelled(format.sprint(a, "{}{}", whole, suffix)); }
+    if (whole >= 10)  { ret spelled(format.sprint(a, "{}.{}{}", whole, rest * 10 / unit, suffix)); }
+
+    ret spelled(format.sprint(a, "{}.{:02}{}", whole, rest * 100 / unit, suffix));
+}
+
+# the text a format made, or a dash when it failed
+fun spelled(r: res[str, FormatError]) str {
+    if (sel r.err) { ret "-"; }
+
+    ret r.ok;
 }
 
 # download the inputs the matching days lack
@@ -142,11 +229,11 @@ fun download(a: *allo.Allocator, session: str, d: *Day) bool {
     ret true;
 }
 
-# send one part's answer
+# send one part of the human's answer
 #
 # every wrong answer lengthens the site's wait before the next, so submit
 # takes one exact part, refuses one with no answer and never resends one the
-# site accepted
+# site accepted. ai days play along in run and are never sent
 # ---
 # a:    allocator for the input, answer and request
 # f:    the filter, which must name one day
@@ -155,7 +242,11 @@ fun download(a: *allo.Allocator, session: str, d: *Day) bool {
 fun submit(a: *allo.Allocator, f: Filter, part: u8) i64 {
     if (!registrar.exact(f) || part == 0) { ret fail("submit needs --year, --day and --part"); }
 
-    var m: Match = registrar.select(TABLE, f);
+    # only the human's answers are ever sent
+    var mine: Filter = f;
+    mine.author = opt[Author].some{Author.human{}};
+
+    var m: Match = registrar.select(TABLE, mine);
     val d: *Day  = registrar.next(?m);
     if (d == nil) { ret fail("that day is not in the table"); }
     if (store.solved(a, d.year, d.day, part)) {
