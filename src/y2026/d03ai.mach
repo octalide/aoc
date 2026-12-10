@@ -1,0 +1,590 @@
+# 2026 day 3, written by ai to play along
+#
+# a square is a corner and a side vector (a, b) with a >= 1 and b >= 0, which
+# names each square exactly once: its four sides are one vector turned by
+# quarter turns, and exactly one of those lands in that quarter. its corners
+# are p, p + (a, b), p + (a - b, a + b) and p + (-b, a). part 1 is the b = 0
+# slice of part 2.
+#
+# two ways to count, each best somewhere:
+#
+# bits: rows are packed one bit per cell. for a fixed vector the other three
+# corners of every corner in row y sit at fixed offsets in three other rows,
+# so and-ing four shifted words tests 64 corners at once and popcount counts
+# the squares. about w^4 / 768 word steps, whatever the density.
+#
+# pairs: from every tree, walk the packed rows a partner could sit in, only
+# over the columns that keep the square on the grid, and check the other two
+# corners with single bit lookups. its work grows with the trees, so it wins
+# on a sparse forest and loses badly on a dense one.
+#
+# both costs are estimated from the input before choosing, in instructions
+# per step as read from the emitted assembly, since timing on a shared
+# machine is too noisy to tune by.
+
+use aoc.registrar.Answer;
+use aoc.util;
+use allo: std.allocator;
+use std.math.bits;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+val TREE: u8 = '#';
+
+# instructions per step of each loop, counted in the release assembly. a
+# word of the bits way costs WORD_DEAD when its first pair is empty and
+# WORD_LIVE more when it is not
+val WORD_DEAD: u64 = 26;
+val WORD_LIVE: u64 = 60;
+val ROW_COST:  u64 = 70;
+val PAIR_COST: u64 = 27;
+
+# a grid packed one bit per cell
+# ---
+# rows:   h rows of stride words each
+# w:      the width in cells
+# h:      the height in cells
+# stride: words per row, one more than the cells need so a read may run
+#         one word past the last
+# trees:  how many cells hold a tree
+pub rec Packed {
+    rows:   *u64;
+    w:      i64;
+    h:      i64;
+    stride: i64;
+    trees:  u64;
+}
+
+# pack a puzzle input
+# ---
+# input: the puzzle input
+# out:   receives the packed grid, which the caller frees with unpack
+# ret:   false when the allocator refused
+fun pack(input: View, out: *Packed) bool {
+    val g:      util.Grid = util.grid(input);
+    val w:      i64       = g.w;
+    val stride: i64       = (w + 63) / 64 + 1;
+
+    val made: res[*u64, allo.Error] = allo.zallocate[u64](util.alloc(), (stride * g.h)::usize);
+    if (sel made.err) { ret false; }
+    val rows: *u64 = made.ok;
+
+    var trees: u64 = 0;
+    var y:     i64 = 0;
+    for (y < g.h) {
+        fin { y = y + 1; }
+
+        val line: *u8  = ?g.data[y * g.stride];
+        val row:  *u64 = ?rows[y * stride];
+
+        # build each word in a register and store it once
+        var k: i64 = 0;
+        for (k * 64 < w) {
+            fin { k = k + 1; }
+
+            var end: i64 = k * 64 + 64;
+            if (end > w) { end = w; }
+
+            var word: u64 = 0;
+            var x:    i64 = end - 1;
+            for (x >= k * 64) {
+                word = (word << 1) | (line[x] == TREE)::u64;
+                x    = x - 1;
+            }
+
+            row[k] = word;
+            trees  = trees + bits.popcount(word);
+        }
+    }
+
+    @out = Packed{rows: rows, w: w, h: g.h, stride: stride, trees: trees};
+    ret true;
+}
+
+# free a packed grid
+fun unpack(p: *Packed) {
+    allo.deallocate[u64](util.alloc(), p.rows, (p.stride * p.h)::usize);
+}
+
+# the 64 bits of a packed row starting at bit x
+#[inline("always")]
+fun bits_at(row: *u64, x: i64) u64 {
+    val i:     i64 = x >> 6;
+    val shift: u64 = (x & 63)::u64;
+    if (shift == 0) { ret row[i]; }
+
+    ret (row[i] >> shift) | (row[i + 1] << (64 - shift));
+}
+
+# the bits of a row from bit lo up to but not including bit hi, within word k
+#[inline("always")]
+fun span(row: *u64, k: i64, lo: i64, hi: i64) u64 {
+    var word: u64 = row[k];
+
+    val from: i64 = lo - k * 64;
+    if (from > 0) { word = word & (0 - (1::u64 << from::u64)); }
+
+    val to: i64 = hi - k * 64;
+    if (to < 64) { word = word & ((1::u64 << to::u64) - 1); }
+
+    ret word;
+}
+
+# the largest b to try: a square on (a, b) has a bounding box of side a + b
+fun last_b(p: *Packed, rotated: bool) i64 {
+    if (!rotated)  { ret 0; }
+    if (p.h < p.w) { ret p.h - 2; }
+
+    ret p.w - 2;
+}
+
+# the cost of the bits way, its steps counted the way it loops
+fun bits_cost(p: *Packed, rotated: bool) u64 {
+    val w:    i64 = p.w;
+    val h:    i64 = p.h;
+    val last: i64 = last_b(p, rotated);
+
+    var steps: u64 = 0;
+    var b:     i64 = 0;
+    for (b <= last) {
+        fin { b = b + 1; }
+
+        var a: i64 = 1;
+        for (a + b < w && a + b < h) {
+            fin { a = a + 1; }
+            steps = steps + ((h - a - b) * ((w - a - b + 63) / 64))::u64;
+        }
+    }
+
+    # a word's first pair survives when any of its 64 corners has both
+    # trees, about 64 * density^2 of the time while that stays small
+    val cells:   u64 = (w * h)::u64;
+    var survive: u64 = 64 * 1000 * p.trees * p.trees / (cells * cells);
+    if (survive > 1000) { survive = 1000; }
+
+    ret steps * (WORD_DEAD + WORD_LIVE * survive / 1000);
+}
+
+# the sum of min(cap, t) for t from t0 to t1, all of them at least 0
+fun sum_min(cap: i64, t0: i64, t1: i64) i64 {
+    if (t0 > t1)   { ret 0; }
+    if (t1 <= cap) { ret (t0 + t1) * (t1 - t0 + 1) / 2; }
+    if (t0 >= cap) { ret cap * (t1 - t0 + 1); }
+
+    ret (t0 + cap) * (cap - t0 + 1) / 2 + cap * (t1 - cap);
+}
+
+# the cost of the pairs way, from the rows it walks and the cells in reach
+#
+# the rows and the columns walked are exact. the partners found among them
+# are estimated from the forest's density
+fun pairs_cost(p: *Packed, rotated: bool) u64 {
+    val w:      i64 = p.w;
+    val h:      i64 = p.h;
+    val stride: i64 = p.stride;
+
+    var rows:  i64 = 0;
+    var cells: i64 = 0;
+
+    var y: i64 = 0;
+    for (y < h) {
+        fin { y = y + 1; }
+
+        val row: *u64 = ?p.rows[y * stride];
+        var k:   i64  = 0;
+        for (k < stride) {
+            fin { k = k + 1; }
+
+            var word: u64 = row[k];
+            for (word != 0) {
+                val x: i64 = k * 64 + bits.ctz(word)::i64;
+                word = word & (word - 1);
+
+                var last: i64 = y;
+                if (rotated)      { last = y + x; }
+                if (last > h - 1) { last = h - 1; }
+
+                # row r reaches columns x + 1 up to min(w, x + h - r)
+                rows  = rows + last - y + 1;
+                cells = cells + sum_min(w - x - 1, h - 1 - last, h - 1 - y);
+            }
+        }
+    }
+
+    val pairs: u64 = cells::u64 * p.trees / (w * h)::u64;
+    ret ROW_COST * rows::u64 + PAIR_COST * pairs;
+}
+
+# count by testing 64 corners per word
+fun by_bits(p: *Packed, rotated: bool) u64 {
+    val rows:   *u64 = p.rows;
+    val w:      i64  = p.w;
+    val h:      i64  = p.h;
+    val stride: i64  = p.stride;
+    val last:   i64  = last_b(p, rotated);
+
+    var count: u64 = 0;
+
+    var b: i64 = 0;
+    for (b <= last) {
+        fin { b = b + 1; }
+
+        var a: i64 = 1;
+        for (a + b < w && a + b < h) {
+            fin { a = a + 1; }
+
+            var y: i64 = 0;
+            for (y + a + b < h) {
+                fin { y = y + 1; }
+
+                val r0: *u64 = ?rows[y * stride];
+                val r1: *u64 = ?rows[(y + b) * stride];
+                val r2: *u64 = ?rows[(y + a + b) * stride];
+                val r3: *u64 = ?rows[(y + a) * stride];
+
+                # the corner at x has partners from x - b to x + a
+                var x: i64 = b;
+                for (x + a < w) {
+                    fin { x = x + 64; }
+
+                    # most words die at the first pair, so test it first
+                    var m: u64 = bits_at(r0, x) & bits_at(r1, x + a);
+                    if (m == 0) { cnt; }
+                    m = m & bits_at(r2, x + a - b) & bits_at(r3, x - b);
+
+                    # drop corners whose partners would leave the grid
+                    val left: i64 = w - a - x;
+                    if (left < 64) { m = m & ((1::u64 << left::u64) - 1); }
+
+                    count = count + bits.popcount(m);
+                }
+            }
+        }
+    }
+
+    ret count;
+}
+
+# count by walking every pair of trees that could be one side
+fun by_pairs(p: *Packed, rotated: bool) u64 {
+    val rows:   *u64 = p.rows;
+    val w:      i64  = p.w;
+    val h:      i64  = p.h;
+    val stride: i64  = p.stride;
+
+    var count: u64 = 0;
+
+    var y: i64 = 0;
+    for (y < h) {
+        fin { y = y + 1; }
+
+        var k: i64 = 0;
+        for (k < stride) {
+            fin { k = k + 1; }
+
+            var corners: u64 = rows[y * stride + k];
+            for (corners != 0) {
+                val x: i64 = k * 64 + bits.ctz(corners)::i64;
+                corners = corners & (corners - 1);
+
+                # the fourth corner sits b left of this one, so b cannot pass x
+                var last: i64 = y;
+                if (rotated)      { last = y + x; }
+                if (last > h - 1) { last = h - 1; }
+
+                var r: i64 = y;
+                for (r <= last) {
+                    fin { r = r + 1; }
+
+                    # partners right of x that keep the far corners above the bottom
+                    val lo: i64 = x + 1;
+                    var hi: i64 = x + h - r;
+                    if (hi > w)   { hi = w; }
+                    if (lo >= hi) { brk; }
+
+                    val b:    i64  = r - y;
+                    val row:  *u64 = ?rows[r * stride];
+                    val left: i64  = x - b;
+
+                    var j: i64 = lo >> 6;
+                    for (j <= (hi - 1) >> 6) {
+                        fin { j = j + 1; }
+
+                        var partners: u64 = span(row, j, lo, hi);
+                        for (partners != 0) {
+                            val xj: i64 = j * 64 + bits.ctz(partners)::i64;
+                            partners = partners & (partners - 1);
+
+                            val a:  i64 = xj - x;
+                            val d:  i64 = (y + a) * stride;
+                            val c:  i64 = (r + a) * stride;
+                            val dx: i64 = left;
+                            val cx: i64 = xj - b;
+
+                            count = count + ((rows[d + (dx >> 6)] >> (dx & 63)::u64) & (rows[c + (cx >> 6)] >> (cx & 63)::u64) & 1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ret count;
+}
+
+# every square, rotated ones included when asked, by the cheaper way
+fun all(input: View, rotated: bool) Answer {
+    var p: Packed;
+    if (!pack(input, ?p)) { ret Answer.none{}; }
+    fin { unpack(?p); }
+
+    if (pairs_cost(?p, rotated) < bits_cost(?p, rotated)) { ret Answer.uint{by_pairs(?p, rotated)}; }
+
+    ret Answer.uint{by_bits(?p, rotated)};
+}
+
+# grid-aligned squares
+pub fun part1(input: View) Answer {
+    ret all(input, false);
+}
+
+# squares at any rotation
+pub fun part2(input: View) Answer {
+    ret all(input, true);
+}
+
+#[testing]
+rec set {
+    input: str;
+    want:  u64;
+}
+
+#[testing]
+val A0: str =
+    \\#...#
+    \\.....
+    \\.....
+    \\.....
+    \\#...#
+;
+
+#[testing]
+val A1: str =
+    \\.#..#
+    \\.....
+    \\.....
+    \\.#..#
+    \\.....
+;
+
+#[testing]
+val A2: str =
+    \\#.###
+    \\.##.#
+    \\##.##
+    \\.#.#.
+    \\.##.#
+;
+
+#[testing]
+val A3: str =
+    \\#...#..
+    \\.......
+    \\..#...#
+    \\.......
+    \\#...#..
+    \\.......
+    \\..#...#
+;
+
+#[testing]
+val A4: str =
+    \\#.#.#
+    \\.....
+    \\#.#.#
+    \\.....
+    \\#.#.#
+;
+
+#[testing]
+val A5: str =
+    \\#####
+    \\#####
+    \\#####
+    \\#####
+    \\#####
+;
+
+#[testing]
+val R0: str =
+    \\.#...
+    \\....#
+    \\.....
+    \\#....
+    \\...#.
+;
+
+#[testing]
+val R1: str =
+    \\....#..
+    \\.......
+    \\#......
+    \\.......
+    \\......#
+    \\.......
+    \\..#....
+;
+
+#[testing]
+val R2: str =
+    \\#..#..#
+    \\.......
+    \\.......
+    \\#..#..#
+    \\.......
+    \\.......
+    \\#..#..#
+;
+
+#[testing]
+val R3: str =
+    \\..#....
+    \\....#..
+    \\.#....#
+    \\...#...
+    \\#....#.
+    \\..#....
+    \\....#..
+;
+
+#[testing]
+val R4: str =
+    \\#######
+    \\#######
+    \\#######
+    \\#######
+    \\#######
+    \\#######
+    \\#######
+;
+
+#[testing]
+val EXAMPLES_P1: [_]set = [_]set{
+    set{input: A0, want: 1},
+    set{input: A1, want: 1},
+    set{input: A2, want: 1},
+    set{input: A3, want: 2},
+    set{input: A4, want: 5},
+    set{input: A5, want: 30}
+};
+
+#[testing]
+val EXAMPLES_P2: [_]set = [_]set{
+    set{input: A0, want: 1},
+    set{input: R0, want: 1},
+    set{input: R1, want: 1},
+    set{input: R2, want: 6},
+    set{input: R3, want: 6},
+    set{input: A2, want: 5},
+    set{input: R4, want: 196}
+};
+
+test p01 {
+    var failed: i32 = 0;
+    $each e in EXAMPLES_P1 {
+        val a: Answer = part1(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) { failed = failed + 1; }
+        }
+        or { failed = failed + 1; }
+    }
+
+    ret failed;
+}
+
+test p02 {
+    var failed: i32 = 0;
+    $each e in EXAMPLES_P2 {
+        val a: Answer = part2(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) { failed = failed + 1; }
+        }
+        or { failed = failed + 1; }
+    }
+
+    ret failed;
+}
+
+# a 100 wide grid, so rows cross word boundaries in every shift, holding
+# a tilted square on vector (70, 20) and an aligned one of side 90
+#[testing]
+fun wide(cells: *[100 * 101]u8) View {
+    var y: usize = 0;
+    for (y < 100) {
+        fin { y = y + 1; }
+
+        var x: usize = 0;
+        for (x < 100) {
+            fin { x = x + 1; }
+            cells[0][y * 101 + x] = '.';
+        }
+        cells[0][y * 101 + 100] = '\n';
+    }
+
+    cells[0][0 * 101 + 25]  = '#';
+    cells[0][20 * 101 + 95] = '#';
+    cells[0][90 * 101 + 75] = '#';
+    cells[0][70 * 101 + 5]  = '#';
+
+    cells[0][5 * 101 + 5]   = '#';
+    cells[0][5 * 101 + 95]  = '#';
+    cells[0][95 * 101 + 5]  = '#';
+    cells[0][95 * 101 + 95] = '#';
+
+    ret View{data: ?cells[0][0], len: 100 * 101};
+}
+
+test wide_grid {
+    var cells: [100 * 101]u8;
+    val v:     View = wide(?cells);
+
+    val one: Answer = part1(v);
+    if (!sel one.uint) { ret 1; }
+    if (one.uint != 1) { ret 2; }
+
+    val two: Answer = part2(v);
+    if (!sel two.uint) { ret 3; }
+    if (two.uint != 2) { ret 4; }
+}
+
+# both ways must agree whichever one the costs pick
+#[testing]
+fun agree(input: View, rotated: bool) bool {
+    var p: Packed;
+    if (!pack(input, ?p)) { ret false; }
+    fin { unpack(?p); }
+
+    ret by_pairs(?p, rotated) == by_bits(?p, rotated);
+}
+
+test ways_agree {
+    var failed: i32 = 0;
+    $each e in EXAMPLES_P1 {
+        if (!agree(util.view(e.input), false)) { failed = failed + 1; }
+    }
+    $each e in EXAMPLES_P2 {
+        if (!agree(util.view(e.input), true)) { failed = failed + 1; }
+    }
+
+    var cells: [100 * 101]u8;
+    val v:     View = wide(?cells);
+    if (!agree(v, false)) { failed = failed + 1; }
+    if (!agree(v, true))  { failed = failed + 1; }
+
+    ret failed;
+}
