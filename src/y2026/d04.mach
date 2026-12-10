@@ -1,0 +1,210 @@
+use aoc.registrar.Answer;
+use aoc.util;
+use std.print;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+use A: std.allocator;
+
+fun print_bc(bc: *View) {
+    var i: i64 = 0;
+    for (i < bc.len) {
+        print.printf("{:c}", bc.data[i]);
+        i = i + 1;
+    }
+    print.println("");
+}
+
+fun solve_barcode(bc: *View) opt[i64] {
+    # itterate over candidate lengths
+    var len: i64 = 1;
+    for (len <= bc.len) {
+        fin { len = len + 1; }
+
+        var ok: bool = true;
+
+        # each start s begins a chain of stripes len apart, printed by one color
+        var s: i64 = 0;
+        for (ok && s < len) {
+            fin { s = s + 1; }
+
+            # the color this chain is committed to, '?' until one is seen
+            var seen: u8 = '?';
+
+            var j: i64 = s;
+            for (j < bc.len) {
+                fin { j = j + len; }
+
+                var c: u8 = bc.data[j];
+
+                if (c == '?')    { cnt; }
+                or (seen == '?') { seen = c; }
+                or (c != seen) {
+                    ok = false;
+                    brk;
+                }
+            }
+        }
+
+        if (ok) { ret opt[i64].some{len}; }
+    }
+
+    ret opt[i64].none{};
+}
+
+pub fun part1(input: View) Answer {
+    var pos: View = input;
+
+    var sum: i64 = 0;
+
+    for {
+        var bc: View;
+
+        if (!util.next_line(?pos, ?bc)) { brk; }
+
+        var opt_solve: opt[i64] = solve_barcode(?bc);
+        if (sel opt_solve.none) { ret Answer.none{}; }
+
+        sum = sum + opt_solve.some;
+    }
+
+    ret Answer.int{sum};
+}
+
+pub fun part2(input: View) Answer {
+    # room for the whole input, the most the joined barcode can need
+    val made: res[*u8, A.Error] = A.allocate[u8](util.alloc(), input.len);
+    if (sel made.err) { ret Answer.none{}; }
+    fin { A.deallocate[u8](util.alloc(), made.ok, input.len); }
+
+    # copy every byte but the newlines into one barcode
+    var bc: View  = View{data: made.ok, len: 0};
+    var i:  usize = 0;
+    for (i < input.len) {
+        fin { i = i + 1; }
+        if (input.data[i] == '\n') { cnt; }
+        bc.data[bc.len] = input.data[i];
+        bc.len          = bc.len + 1;
+    }
+
+    var opt_solve: opt[i64] = solve_barcode(?bc);
+    if (sel opt_solve.none) { ret Answer.none{}; }
+
+    ret Answer.int{opt_solve.some};
+}
+
+#[testing]
+rec set {
+    input: str;
+    want:  u64;
+}
+
+# the puzzle's examples, the fewest instructions for each barcode
+#[testing]
+val EXAMPLES_P1: [_]set = [_]set{
+    set{input: "rgbrgbrgbr", want: 3},
+    set{input: "?rv", want: 2},
+    set{input: "o??v???y", want: 5},
+    set{input: "??bg?v??", want: 4},
+    set{input: "??b?????", want: 1},
+    set{input: "???", want: 1},
+    set{
+        input: \\rgbrgbrgbr
+            \\?rv
+            \\o??v???y
+            \\??bg?v??
+            \\??b?????
+            \\???
+        ,
+        want: 16
+    }
+};
+
+# count the examples whose answer is missing or wrong
+test p01 {
+    var failed: i32 = 0;
+    var i:      i32 = 0;
+
+    $each e in EXAMPLES_P1 {
+        val a: Answer = part1(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) {
+                print.printf("example {}: got {} want {}\n", i, a.uint, e.want);
+                failed = failed + 1;
+            }
+        }
+        or (sel a.int) {
+            if (a.int != e.want::i64) {
+                print.printf("example {}: got {} want {}\n", i, a.int, e.want);
+                failed = failed + 1;
+            }
+        }
+        or {
+            print.printf("example {}: no answer, want {}\n", i, e.want);
+            failed = failed + 1;
+        }
+
+        i = i + 1;
+    }
+
+    ret failed;
+}
+
+# the part 2 example: the whole document is one barcode once the newlines go
+#[testing]
+val EXAMPLES_P2: [_]set = [_]set{
+    set{
+        input: \\rro??
+            \\?g
+            \\?g???
+            \\??r?????
+            \\??g?
+            \\??
+            \\yy?v?o
+            \\???v
+            \\b?g??
+            \\?y??v?or
+            \\????r?o
+            \\??
+            \\?????
+            \\?r??v?r
+        ,
+        want: 16
+    }
+};
+
+# count the examples whose answer is missing or wrong
+test p02 {
+    var failed: i32 = 0;
+    var i:      i32 = 0;
+
+    $each e in EXAMPLES_P2 {
+        val a: Answer = part2(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) {
+                print.printf("example {}: got {} want {}\n", i, a.uint, e.want);
+                failed = failed + 1;
+            }
+        }
+        or (sel a.int) {
+            if (a.int != e.want::i64) {
+                print.printf("example {}: got {} want {}\n", i, a.int, e.want);
+                failed = failed + 1;
+            }
+        }
+        or {
+            print.printf("example {}: no answer, want {}\n", i, e.want);
+            failed = failed + 1;
+        }
+
+        i = i + 1;
+    }
+
+    ret failed;
+}
