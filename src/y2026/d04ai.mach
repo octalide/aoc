@@ -1,0 +1,279 @@
+# day 4, played along: the shortest repeating pattern for a barcode with gaps
+#
+# a pattern of length k fails exactly when two stripes some multiple of k apart
+# are both colours and differ, so the work is finding which distances clash.
+# a byte xor '?' is 0 for a gap and a nonzero value below 0x80 for a colour,
+# which lets eight stripes be compared in one word: a lane clashes when both
+# sides and their xor are nonzero.
+
+use aoc.registrar.Answer;
+use aoc.util;
+use allo: std.allocator;
+use std.math.bits;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.view.View;
+
+val GAPS:     u64 = 0x3f3f3f3f3f3f3f3f;  # '?' in every lane
+val NEWLINES: u64 = 0x0a0a0a0a0a0a0a0a;
+val ONES:     u64 = 0x0101010101010101;
+val LANES:    u64 = 0x7f7f7f7f7f7f7f7f;
+val HIGH:     u64 = 0x8080808080808080;
+
+# bit d set for every multiple d of k below 8, for barcodes of up to 8 stripes
+val MULT: [9]u8 = [9]u8{0x00, 0xfe, 0x54, 0x48, 0x10, 0x20, 0x40, 0x80, 0x00};
+
+# eight bytes from p[i] on, in any alignment
+#[inline("always")]
+fun load(p: *u8, i: usize) u64 {
+    val q: ptr  = ?p[i];
+    val w: *u64 = q;
+    ret @w;
+}
+
+# write eight bytes from p[i] on, in any alignment
+#[inline("always")]
+fun store(p: *u8, i: usize, v: u64) {
+    val q: ptr  = ?p[i];
+    val w: *u64 = q;
+    @w = v;
+}
+
+# the high bit of each lane where a and b are both colours and differ
+#[inline("always")]
+fun clash(a: u64, b: u64) u64 {
+    ret (a + LANES) & (b + LANES) & ((a ^ b) + LANES) & HIGH;
+}
+
+# bit d of the result when distance d clashes, at a fixed distance so the shift is constant
+# ---
+# known: HIGH in each lane holding a colour
+# codes: each lane's code, below 0x80
+#[inline("always")]
+fun clash_bit(known: u64, codes: u64, $d: u64) u8 {
+    val both: u64 = known & (known >> (8 * d));
+    val diff: u64 = (codes ^ (codes >> (8 * d))) + LANES;
+    ret ((both & diff) != 0)::u8 << d::u8;
+}
+
+# the first k with no multiple among a set of clashing distances, by the set's bits 1 to 7
+var FIRST:       [128]u8;
+var FIRST_READY: bool;
+
+fun first_ready() {
+    if (FIRST_READY) { ret; }
+    var set: usize = 0;
+    for (set < 128) {
+        fin { set = set + 1; }
+        val bad: u8 = (set << 1)::u8;
+        var k:   u8 = 1;
+        for ((bad & MULT[k]) != 0) { k = k + 1; }
+        FIRST[set] = k;
+    }
+    FIRST_READY = true;
+}
+
+# the shortest pattern for a barcode of at most 8 stripes, packed one code a lane.
+# lanes past the end are gaps and never clash, so every distance is asked
+# without knowing the length, and the length always fits
+fun short(w: u64) i64 {
+    val known: u64 = (w + LANES) & HIGH;
+    val bad:   u8  = clash_bit(known, w, 1) | clash_bit(known, w, 2) | clash_bit(known, w, 3)
+        | clash_bit(known, w, 4) | clash_bit(known, w, 5) | clash_bit(known, w, 6)
+        | clash_bit(known, w, 7);
+    ret FIRST[(bad >> 1)::usize]::i64;
+}
+
+# whether two stripes d apart are colours that differ
+#[inline("always")]
+fun clashes(p: *u8, n: usize, d: usize) bool {
+    var i: usize = 0;
+    for (i + d + 8 <= n) {
+        fin { i = i + 8; }
+        if (clash(load(p, i) ^ GAPS, load(p, i + d) ^ GAPS) != 0) { ret true; }
+    }
+    for (i + d < n) {
+        fin { i = i + 1; }
+        val a: u8 = p[i];
+        val b: u8 = p[i + d];
+        if (a != '?' && b != '?' && a != b) { ret true; }
+    }
+    ret false;
+}
+
+# the shortest pattern for a barcode of any length: the first k with no clash at a multiple
+fun long(p: *u8, n: usize) i64 {
+    var k: usize = 1;
+    for (k < n) {
+        fin { k = k + 1; }
+        var ok: bool  = true;
+        var d:  usize = k;
+        for (d < n) {
+            fin { d = d + k; }
+            if (clashes(p, n, d)) {
+                ok = false;
+                brk;
+            }
+        }
+        if (ok) { ret k::i64; }
+    }
+    ret n::i64;
+}
+
+# the length of the line from at, found a word at a time
+fun line_len(input: View, at: usize) usize {
+    var i: usize = at;
+    for (i + 8 <= input.len) {
+        val w: u64 = load(input.data, i) ^ NEWLINES;
+        val z: u64 = (w - ONES) & ~w & HIGH;
+        if (z != 0) { ret i - at + (bits.ctz(z) / 8)::usize; }
+        i = i + 8;
+    }
+    for (i < input.len && input.data[i] != '\n') { i = i + 1; }
+    ret i - at;
+}
+
+# a barcode of at most 8 stripes packed one code a lane, gaps past its end, a byte at a time
+fun pack(input: View, at: usize, n: usize) u64 {
+    var w: u64   = 0;
+    var j: usize = 0;
+    for (j < n) {
+        fin { j = j + 1; }
+        w = w | ((input.data[at + j] ^ '?')::u64 << (8 * j)::u64);
+    }
+    ret w;
+}
+
+pub fun part1(input: View) Answer {
+    first_ready();
+    var sum: i64   = 0;
+    var at:  usize = 0;
+
+    # a line and its newline in one word: the newline's lane gives the length,
+    # and the lanes under it are the barcode
+    for (at + 8 <= input.len) {
+        val w: u64 = load(input.data, at);
+        val x: u64 = w ^ NEWLINES;
+        val z: u64 = (x - ONES) & ~x & HIGH;
+        if (z != 0) {
+            val under: u64 = ((z & (0 - z)) >> 7) - 1;
+            sum = sum + short((w ^ GAPS) & under);
+            at  = at + (bits.ctz(z) / 8)::usize + 1;
+            cnt;
+        }
+
+        val n: usize = line_len(input, at);
+        if (n == 8) { sum = sum + short(w ^ GAPS); }
+        or          { sum = sum + long(?input.data[at], n); }
+        at = at + n + 1;
+    }
+
+    # the last few bytes, too near the end for a whole word
+    for (at < input.len) {
+        val n: usize = line_len(input, at);
+        if (n <= 8) { sum = sum + short(pack(input, at, n)); }
+        or          { sum = sum + long(?input.data[at], n); }
+        at = at + n + 1;
+    }
+    ret Answer.int{sum};
+}
+
+pub fun part2(input: View) Answer {
+    val size: usize                = input.len;
+    val made: res[*u8, allo.Error] = allo.allocate[u8](util.alloc(), size);
+    if (sel made.err) { ret Answer.none{}; }
+    val bc: *u8 = made.ok;
+    fin { allo.deallocate[u8](util.alloc(), bc, size); }
+
+    # every byte is written and a newline is simply not counted, so the next
+    # byte lands on it. no branch, and each step waits only on an add
+    var n: usize = 0;
+    var i: usize = 0;
+    for (i < input.len) {
+        val c: u8 = input.data[i];
+        bc[n] = c;
+        n     = n + (c != '\n')::usize;
+        i     = i + 1;
+    }
+
+    ret Answer.int{long(bc, n)};
+}
+
+#[testing]
+rec set {
+    input: *u8;
+    want:  i64;
+}
+
+#[testing]
+val P1: [_]set = [_]set{
+    set{input: "rgbrgbrgbr", want: 3},
+    set{input: "?rv", want: 2},
+    set{input: "o??v???y", want: 5},
+    set{input: "??bg?v??", want: 4},
+    set{input: "??b?????", want: 1},
+    set{input: "???", want: 1},
+    set{
+        input: \\rgbrgbrgbr
+            \\?rv
+            \\o??v???y
+            \\??bg?v??
+            \\??b?????
+            \\???
+        ,
+        want: 16
+    }
+};
+
+#[testing]
+val P2: *u8 =
+    \\rro??
+    \\?g
+    \\?g???
+    \\??r?????
+    \\??g?
+    \\??
+    \\yy?v?o
+    \\???v
+    \\b?g??
+    \\?y??v?or
+    \\????r?o
+    \\??
+    \\?????
+    \\?r??v?r
+;
+
+#[testing]
+fun got(a: Answer) i64 {
+    if (sel a.int) { ret a.int; }
+    ret 0 - 1;
+}
+
+test p01 {
+    var i: i32 = 1;
+    $each e in P1 {
+        if (got(part1(util.view(e.input))) != e.want) { ret i; }
+        i = i + 1;
+    }
+}
+
+test p02 {
+    if (got(part2(util.view(P2))) != 16) { ret 1; }
+}
+
+# the packed way and the general way agree on every barcode short enough for both
+test ways_agree {
+    first_ready();
+    val lines: [_]*u8 = [_]*u8{"?rv", "o??v???y", "??bg?v??", "??b?????", "???", "r", "rgrgrgrg", "r??????g", "rrrrrrrb"};
+    var i:     i32    = 1;
+    $each s in lines {
+        val v: View = util.view(s);
+        val p: i64  = short(pack(v, 0, v.len));
+        val g: i64  = long(v.data, v.len);
+        if (p != g) { ret i; }
+        i = i + 1;
+    }
+}

@@ -45,6 +45,7 @@ use y2026_02ai: aoc.y2026.d02ai;
 use y2026_03:   aoc.y2026.d03;
 use y2026_03ai: aoc.y2026.d03ai;
 use y2026_04:   aoc.y2026.d04;
+use y2026_04ai: aoc.y2026.d04ai;
 
 val DAYS: [_]Day = [_]Day{
     Day{year: 2026, day: 1, part1: y2026_01.part1, part2: y2026_01.part2},
@@ -54,6 +55,7 @@ val DAYS: [_]Day = [_]Day{
     Day{year: 2026, day: 3, part1: y2026_03.part1, part2: y2026_03.part2},
     Day{year: 2026, day: 3, author: Author.ai{}, part1: y2026_03ai.part1, part2: y2026_03ai.part2},
     Day{year: 2026, day: 4, part1: y2026_04.part1, part2: y2026_04.part2},
+    Day{year: 2026, day: 4, author: Author.ai{}, part1: y2026_04ai.part1, part2: y2026_04ai.part2},
 };
 
 val TABLE: Slice[Day] = Slice[Day]{data: ?DAYS[0], size: $length_of(DAYS)};
