@@ -1,7 +1,7 @@
 [project]
 id = "aoc"
 version = "0.1.0"
-mach = "^7"
+mach = "^8"
 src = "src"
 work = "out/{target.name}/{profile.name}"
 
@@ -58,15 +58,28 @@ simd = "scalarize"
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
 version = "^10.6.0"
+pin = "16dbd9df13c750ad75f6c1cf7b73d943d8efdbf0"
 
 [dep.fetch]
 git = "https://github.com/briar-systems/mach-fetch"
 version = "^0.1.0"
+pin = "3e4166ae94cbbec85fbea27eaca6cda59810d93d"
 
 [dep.http]
 git = "https://github.com/briar-systems/mach-http"
 version = "^0.26.0"
+pin = "cec723bee5a91c3848c8d3b32eb8161a834ca376"
 
 [dep.tls]
 git = "https://github.com/briar-systems/mach-tls"
-version = "^0.18.0"
+version = "^0.19.0"
+pin = "c63a340973e4bdaf12e5edf72c23666a0b8fb2e8"
+
+[dep.encoding]
+pin = "2d12256785b77e3455850fe13f869735e0590f39"
+
+[dep.pki]
+pin = "00aa1ce6594b9d8c4cc835d1e956403d955f4c19"
+
+[dep.crypto]
+pin = "a3da4113ff069871980f95919679f1d7b2fa6c7c"

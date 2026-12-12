@@ -7,14 +7,14 @@ accepted answers are kept locally and never committed.
 
 ## Requirements
 
-- mach 7
+- mach 8
 - a system CA bundle at `/etc/ssl/certs/ca-certificates.crt`, or `$SSL_CERT_FILE`
 - an Advent of Code session cookie
 
-Clone with submodules, since dependencies live under `dep/`:
+Dependencies are pinned in `mach.toml`. Fetch them into `dep/` once after cloning:
 
 ```sh
-git clone --recurse-submodules <url>
+mach dep pull .
 ```
 
 ## Session
