@@ -58,7 +58,7 @@ simd = "scalarize"
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
 version = "^10.6.0"
-pin = "16dbd9df13c750ad75f6c1cf7b73d943d8efdbf0"
+pin = "d843fe4a557e64c3f7b11c4a9202605d07a7d4cf"
 
 [dep.fetch]
 git = "https://github.com/briar-systems/mach-fetch"
@@ -76,7 +76,7 @@ version = "^0.19.0"
 pin = "c63a340973e4bdaf12e5edf72c23666a0b8fb2e8"
 
 [dep.encoding]
-pin = "2d12256785b77e3455850fe13f869735e0590f39"
+pin = "09e0bd52ce75b1321651c0fd80cbacafa1744626"
 
 [dep.pki]
 pin = "00aa1ce6594b9d8c4cc835d1e956403d955f4c19"
