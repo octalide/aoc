@@ -1,0 +1,275 @@
+# day 6, played along: a square grid of lights given only as its wires
+#
+# no peeling and no search. a corner is any light with two wires, and the
+# edge from it is a walk through lights short of four wires to the next
+# corner: that is the first row. every row after is the row above moved one
+# step:   the only neighbour of a placed light not yet placed is the one below
+# it. one pass lays every light at its row and column, part 1 reads the
+# middle cell and part 2 tries the 8 ways the grid can lie against the pins.
+
+use aoc.registrar.Answer;
+use aoc.util;
+use std.format;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str_equals;
+use std.types.view.View;
+
+val IDS: usize = 65536;  # every id a u16 holds
+
+# the wires, by id. DEG is zero for every id outside a call, and a call puts
+# it back by walking LIST, the ids it touched
+var DEG:  [IDS]u8;
+var ADJ:  [IDS][4]u16;
+var SEEN: [IDS]u8;
+var POS:  [IDS]u16;
+var LIST: [IDS]u16;
+var GRID: [IDS]u16;
+
+# lights the last parse found, and the side of their grid
+var COUNT: usize;
+
+# record one wire under both ends
+# ret: false when a light would have more than four wires
+#[inline("always")]
+fun link(a: u16, b: u16) bool {
+    val da: u8 = DEG[a];
+    val db: u8 = DEG[b];
+    if (da == 4 || db == 4) { ret false; }
+    if (da == 0) {
+        LIST[COUNT] = a;
+        COUNT       = COUNT + 1;
+    }
+    ADJ[a][da] = b;
+    DEG[a]     = da + 1;
+    if (DEG[b] == 0) {
+        LIST[COUNT] = b;
+        COUNT       = COUNT + 1;
+    }
+    ADJ[b][db] = a;
+    DEG[b]     = db + 1;
+    ret true;
+}
+
+# put every touched id back to zero
+fun clear() {
+    var i: usize = 0;
+    for (i < COUNT) {
+        val id: u16 = LIST[i];
+        DEG[id]  = 0;
+        SEEN[id] = 0;
+        i        = i + 1;
+    }
+    COUNT = 0;
+}
+
+# read the manual into DEG and ADJ
+# ret: false on an id past a u16 or a light with five wires
+fun parse(input: View) bool {
+    val s: *u8   = input.data;
+    val n: usize = input.len;
+    var i: usize = 0;
+    for (i < n) {
+        var a: u32 = 0;
+        for (i < n && s[i] >= '0' && s[i] <= '9') {
+            a = a * 10 + (s[i] - '0')::u32;
+            i = i + 1;
+        }
+        if (a > 65535) { ret false; }
+        # past the dash, then the list
+        for (i < n && s[i] != '\n') {
+            i = i + 1;
+            var b: u32 = 0;
+            for (i < n && s[i] >= '0' && s[i] <= '9') {
+                b = b * 10 + (s[i] - '0')::u32;
+                i = i + 1;
+            }
+            if (b > 65535)             { ret false; }
+            if (!link(a::u16, b::u16)) { ret false; }
+        }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# lay the lights out row after row into GRID, and each one's cell into POS
+# ret: the side of the grid, or 0 when the wires are no square grid of three
+#      or more a side
+fun layout(input: View) usize {
+    if (!parse(input)) { ret 0; }
+    var side: usize = 1;
+    for (side * side < COUNT) { side = side + 1; }
+    if (side * side != COUNT || side < 3) { ret 0; }
+
+    var corner: u16   = 0;
+    var i:      usize = 0;
+    for (i < COUNT) {
+        if (DEG[LIST[i]] == 2) {
+            corner = LIST[i];
+            brk;
+        }
+        i = i + 1;
+    }
+    if (DEG[corner] != 2) { ret 0; }
+
+    # the first row: along the edge to the next corner
+    var cur: u16   = corner;
+    var k:   usize = 0;
+    for {
+        GRID[k]   = cur;
+        POS[cur]  = k::u16;
+        SEEN[cur] = 1;
+        k         = k + 1;
+        if (k > 1 && DEG[cur] == 2) { brk; }
+        if (k == side)              { ret 0; }
+        var next: u16 = 0;
+        var j:    u8  = 0;
+        for (j < DEG[cur]) {
+            val m: u16 = ADJ[cur][j];
+            if (DEG[m] < 4 && SEEN[m] == 0) { next = m; }
+            j = j + 1;
+        }
+        if (SEEN[next] != 0 || DEG[next] == 0) { ret 0; }
+        cur = next;
+    }
+    if (k != side) { ret 0; }
+
+    # every other row: the one unplaced neighbour of the light above
+    for (k < COUNT) {
+        val up:    u16 = GRID[k - side];
+        var below: u16 = 0;
+        var found: u8  = 0;
+        var j:     u8  = 0;
+        for (j < DEG[up]) {
+            val m: u16 = ADJ[up][j];
+            if (SEEN[m] == 0) {
+                below = m;
+                found = found + 1;
+            }
+            j = j + 1;
+        }
+        if (found != 1) { ret 0; }
+        GRID[k]     = below;
+        POS[below]  = k::u16;
+        SEEN[below] = 1;
+        k           = k + 1;
+    }
+    ret side;
+}
+
+pub fun part1(input: View) Answer {
+    fin { clear(); }
+    val side: usize = layout(input);
+    if (side == 0 || (side & 1) == 0) { ret Answer.none{}; }
+    val mid: usize = side / 2;
+    ret Answer.uint{GRID[mid * side + mid]::u64};
+}
+
+# where the answer's text lives, since Answer.text only points at it
+var SPOT: [48]u8;
+
+fun coords(x: i64, y: i64) Answer {
+    var n: usize = format.put_i64(?SPOT[0], x);
+    SPOT[n] = ',';
+    n       = n + 1;
+    n       = n + format.put_i64(?SPOT[n], y);
+    SPOT[n] = 0;
+    ret Answer.text{?SPOT[0]};
+}
+
+# where light want sits once lights 1, 2 and 3 are on their pins
+# ---
+# pins: x and y for lights 1, 2 and 3
+# want: the light asked about
+fun place(input: View, pins: [3][2]i64, want: u16) Answer {
+    fin { clear(); }
+    val side: usize = layout(input);
+    if (side == 0) { ret Answer.none{}; }
+
+    val ids: [4]u16 = [4]u16{1, 2, 3, want};
+    var r:   [4]i64;
+    var c:   [4]i64;
+    var k:   usize  = 0;
+    for (k < 4) {
+        if (DEG[ids[k]] == 0) { ret Answer.none{}; }
+        val p: usize = POS[ids[k]]::usize;
+        r[k] = (p / side)::i64;
+        c[k] = (p % side)::i64;
+        k    = k + 1;
+    }
+
+    # each way the grid lies sends a row step and a column step to two unit
+    # vectors at right angles: swap picks the axes, the signs their senses
+    var way: u64 = 0;
+    for (way < 8) {
+        val swap: bool = (way & 4) != 0;
+        var sr:   i64  = 1;
+        var sc:   i64  = 1;
+        if ((way & 1) != 0) { sr = -1; }
+        if ((way & 2) != 0) { sc = -1; }
+
+        var x: [4]i64;
+        var y: [4]i64;
+        k = 0;
+        for (k < 4) {
+            if (swap) {
+                x[k] = sr * r[k];
+                y[k] = sc * c[k];
+            }
+            or {
+                x[k] = sc * c[k];
+                y[k] = sr * r[k];
+            }
+            k = k + 1;
+        }
+
+        val dx: i64 = pins[0][0] - x[0];
+        val dy: i64 = pins[0][1] - y[0];
+        if (x[1] + dx == pins[1][0] && y[1] + dy == pins[1][1] && x[2] + dx == pins[2][0] && y[2] + dy == pins[2][1]) {
+            ret coords(x[3] + dx, y[3] + dy);
+        }
+        way = way + 1;
+    }
+    ret Answer.none{};
+}
+
+# lights 1, 2 and 3 go at these coordinates, from the puzzle's text
+val PINS: [3][2]i64 = [3][2]i64{
+    [2]i64{47, 30},
+    [2]i64{29, 59},
+    [2]i64{56, 35},
+};
+
+pub fun part2(input: View) Answer {
+    ret place(input, PINS, 2026);
+}
+
+#[testing]
+val EXAMPLE: *u8 =
+    \\7-8
+    \\6-9,8
+    \\1-4,6
+    \\5-7,6,2
+    \\9-2,4
+    \\3-1
+    \\8-3
+;
+
+test p01 {
+    val a: Answer = part1(util.view(EXAMPLE));
+    if (!sel a.uint) { ret 1; }
+    if (a.uint != 6) { ret 2; }
+}
+
+test p02 {
+    val pins: [3][2]i64 = [3][2]i64{
+        [2]i64{11, 20},
+        [2]i64{10, 22},
+        [2]i64{12, 20},
+    };
+    val a: Answer = place(util.view(EXAMPLE), pins, 7);
+    if (!sel a.text)                  { ret 1; }
+    if (!str_equals(a.text, "12,22")) { ret 2; }
+}
