@@ -3,6 +3,8 @@
 
 use A: std.allocator;
 use std.allocator.page;
+use std.filesystem;
+use std.io.writer;
 use std.system.panic.panic;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -29,6 +31,18 @@ pub fun alloc() *A.Allocator {
 # a view over a terminated string
 pub fun view(s: str) View {
     ret View{data: s, len: str_len(s)};
+}
+
+# write the bytes of s to stdout
+pub fun show(s: View) {
+    var w: writer.Writer = filesystem.writer(filesystem.STDOUT);
+    writer.write_all(?w, s.data, s.len);
+}
+
+# write the bytes of s to stdout, then a newline
+pub fun showln(s: View) {
+    show(s);
+    show(view("\n"));
 }
 
 # the bytes of s from start, n long

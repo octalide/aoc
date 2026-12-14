@@ -1,0 +1,364 @@
+use aoc.registrar.Answer;
+use aoc.util;
+use std.collections.vector;
+use std.collections.vector.Vector;
+use std.format;
+use std.print;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.view.View;
+
+# every light's wires, indexed by id: who it touches, how many of those are
+# still there, and whether it is still there itself
+rec Lights {
+    wires: Vector[[4]u16];
+    count: Vector[u8];
+    live:  Vector[bool];
+}
+
+# grow the vectors until id is an index of them
+fun reach(l: *Lights, id: u16) {
+    var none: [4]u16;
+    for (l.count.len <= id) {
+        vector.push[[4]u16](?l.wires, none);
+        vector.push[u8](?l.count, 0);
+        vector.push[bool](?l.live, false);
+    }
+}
+
+# record a wire under both of its lights
+fun connect(l: *Lights, a: u16, b: u16) {
+    reach(l, a);
+    reach(l, b);
+
+    val w: *[4]u16 = l.wires.data;
+    val c: *u8     = l.count.data;
+    w[a][c[a]] = b;
+    c[a]       = c[a] + 1;
+    w[b][c[b]] = a;
+    c[b]       = c[b] + 1;
+
+    l.live.data[a] = true;
+    l.live.data[b] = true;
+}
+
+# take away the outer ring: every live light short of four live wires
+# ---
+# l:   the lights
+# ret: how many lights the ring held
+fun peel(l: *Lights) u64 {
+    # pick the whole ring before touching a count, so no inner light
+    # drops below four and goes a round early
+    var ring: Vector[u16] = vector.init[u16](util.alloc());
+    fin { vector.dnit[u16](?ring); }
+
+    var i: u64 = 0;
+    for (i < l.count.len) {
+        if (l.live.data[i] && l.count.data[i] < 4) {
+            vector.push[u16](?ring, i::u16);
+        }
+        i = i + 1;
+    }
+
+    # then take each one away, and its neighbours lose a wire
+    var k: u64 = 0;
+    for (k < ring.len) {
+        val id: u16 = ring.data[k];
+        l.live.data[id] = false;
+
+        var j: u64 = 0;
+        for (j < 4) {
+            val n: u16 = l.wires.data[id][j];
+            if (n != 0 && l.live.data[n]) {
+                l.count.data[n] = l.count.data[n] - 1;
+            }
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+
+    ret ring.len;
+}
+
+# parse the manual, each wire under both ends
+fun init(input: View) Lights {
+    var lights: Lights = Lights{
+        wires: vector.init[[4]u16](util.alloc()),
+        count: vector.init[u8](util.alloc()),
+        live:  vector.init[bool](util.alloc()),
+    };
+
+    var pos: View = input;
+    var v:   View;
+    for (util.next_line(?pos, ?v)) {
+        var rest: View = v;
+
+        var s: i64 = 0;
+        util.next_uint(?rest, ?s);
+
+        var d: i64 = 0;
+        for (util.next_uint(?rest, ?d)) {
+            connect(?lights, s::u16, d::u16);
+        }
+    }
+
+    ret lights;
+}
+
+fun dnit(l: *Lights) {
+    vector.dnit[[4]u16](?l.wires);
+    vector.dnit[u8](?l.count);
+    vector.dnit[bool](?l.live);
+}
+
+pub fun part1(input: View) Answer {
+    var lights: Lights = init(input);
+    fin { dnit(?lights); }
+
+    var left: u64 = 0;
+    var i:    u64 = 0;
+    for (i < lights.live.len) {
+        if (lights.live.data[i]) { left = left + 1; }
+        i = i + 1;
+    }
+
+    # now that we have the lights sorted, need to remove
+    # each outer layer one by one, like an onion
+    # the center will be the only light left
+    for (left > 1) {
+        left = left - peel(?lights);
+    }
+
+    # the one still live is the middle, and its index is its id
+    i = 0;
+    for (i < lights.live.len) {
+        if (lights.live.data[i]) { ret Answer.uint{i}; }
+        i = i + 1;
+    }
+
+    ret Answer.none{};
+}
+
+# how many wires every light is from start, or -1 for no light
+fun spread(l: *Lights, start: u16) Vector[i64] {
+    var dist: Vector[i64] = vector.init[i64](util.alloc());
+    var i:    u64         = 0;
+    for (i < l.count.len) {
+        vector.push[i64](?dist, -1);
+        i = i + 1;
+    }
+
+    var queue: Vector[u16] = vector.init[u16](util.alloc());
+    fin { vector.dnit[u16](?queue); }
+    vector.push[u16](?queue, start);
+    dist.data[start] = 0;
+
+    var head: u64 = 0;
+    for (head < queue.len) {
+        val id: u16 = queue.data[head];
+        head = head + 1;
+
+        var j: u64 = 0;
+        for (j < l.count.data[id]) {
+            val n: u16 = l.wires.data[id][j];
+            if (dist.data[n] < 0) {
+                dist.data[n] = dist.data[id] + 1;
+                vector.push[u16](?queue, n);
+            }
+            j = j + 1;
+        }
+    }
+
+    ret dist;
+}
+
+# a row and column as x and y, by one of the 8 ways the grid can lie
+# ---
+# way: bit 2 flips, bits 0 and 1 count quarter turns
+fun turn(way: u64, r: i64, c: i64, x: *i64, y: *i64) {
+    var a: i64 = c;
+    var b: i64 = r;
+    if ((way & 4) != 0) { a = -a; }
+
+    var k: u64 = 0;
+    for (k < (way & 3)) {
+        val t: i64 = a;
+        a = -b;
+        b = t;
+        k = k + 1;
+    }
+
+    @x = a;
+    @y = b;
+}
+
+# where the answer's text lives, since Answer.text only points at it
+var SPOT: [48]u8;
+
+fun coords(x: i64, y: i64) Answer {
+    var n: usize = format.put_i64(?SPOT[0], x);
+    SPOT[n] = ',';
+    n       = n + 1;
+    n       = n + format.put_i64(?SPOT[n], y);
+    SPOT[n] = 0;
+    ret Answer.text{?SPOT[0]};
+}
+
+# where light want lands once lights 1, 2 and 3 sit on their pins
+# ---
+# pins: x and y for lights 1, 2 and 3
+# want: the light asked about
+fun place(input: View, pins: [3][2]i64, want: u16) Answer {
+    var lights: Lights = init(input);
+    fin { dnit(?lights); }
+
+    # the grid's side, from how many lights there are
+    var count: i64 = 0;
+    var i:     u64 = 0;
+    for (i < lights.live.len) {
+        if (lights.live.data[i]) { count = count + 1; }
+        i = i + 1;
+    }
+    var n: i64 = 1;
+    for (n * n < count) { n = n + 1; }
+
+    # a corner, and the corner at the other end of one of its sides
+    var a: u16 = 0;
+    i = 0;
+    for (a == 0 && i < lights.count.len) {
+        if (lights.count.data[i] == 2) { a = i::u16; }
+        i = i + 1;
+    }
+    var da: Vector[i64] = spread(?lights, a);
+    fin { vector.dnit[i64](?da); }
+
+    var b: u16 = 0;
+    i = 0;
+    for (b == 0 && i < lights.count.len) {
+        if (lights.count.data[i] == 2 && da.data[i] == n - 1) { b = i::u16; }
+        i = i + 1;
+    }
+    var db: Vector[i64] = spread(?lights, b);
+    fin { vector.dnit[i64](?db); }
+
+    # with a at row 0 column 0 and b at row 0 column n - 1, the steps from a
+    # are row + column and the steps from b are row + the columns past it
+    val ids: [4]u16 = [4]u16{1, 2, 3, want};
+    var r:   [4]i64;
+    var c:   [4]i64;
+    var k:   u64    = 0;
+    for (k < 4) {
+        val id: u16 = ids[k];
+        r[k] = (da.data[id] + db.data[id] - (n - 1)) / 2;
+        c[k] = da.data[id] - r[k];
+        k    = k + 1;
+    }
+
+    # brute force: lay the grid every way, slide light 1 onto its pin,
+    # and keep the way that puts 2 and 3 on theirs too
+    var way: u64 = 0;
+    for (way < 8) {
+        var x: [4]i64;
+        var y: [4]i64;
+        k = 0;
+        for (k < 4) {
+            turn(way, r[k], c[k], ?x[k], ?y[k]);
+            k = k + 1;
+        }
+
+        val dx: i64 = pins[0][0] - x[0];
+        val dy: i64 = pins[0][1] - y[0];
+        if (x[1] + dx == pins[1][0] && y[1] + dy == pins[1][1] && x[2] + dx == pins[2][0] && y[2] + dy == pins[2][1]) {
+            ret coords(x[3] + dx, y[3] + dy);
+        }
+        way = way + 1;
+    }
+
+    ret Answer.none{};
+}
+
+# lights 1, 2 and 3 go at these coordinates, from the puzzle's text (yours will differ, so change them here!)
+val PINS: [3][2]i64 = [3][2]i64{
+    [2]i64{47, 30},
+    [2]i64{29, 59},
+    [2]i64{56, 35},
+};
+val WANT: u16 = 2026;
+
+pub fun part2(input: View) Answer {
+    ret place(input, PINS, WANT);
+}
+
+#[testing]
+rec set {
+    input: str;
+    want:  u64;
+}
+
+# the puzzle's example: a 3 by 3 grid whose middle light is 6
+#[testing]
+val EXAMPLES_P1: [_]set = [_]set{
+    set{
+        input: \\7-8
+            \\6-9,8
+            \\1-4,6
+            \\5-7,6,2
+            \\9-2,4
+            \\3-1
+            \\8-3
+        ,
+        want: 6
+    }
+};
+
+# count the examples whose answer is missing or wrong
+test p01 {
+    var failed: i32 = 0;
+    var i:      i32 = 0;
+
+    $each e in EXAMPLES_P1 {
+        val a: Answer = part1(util.view(e.input));
+        if (sel a.uint) {
+            if (a.uint != e.want) {
+                print.printf("example {}: got {} want {}\n", i, a.uint, e.want);
+                failed = failed + 1;
+            }
+        }
+        or (sel a.int) {
+            if (a.int != e.want::i64) {
+                print.printf("example {}: got {} want {}\n", i, a.int, e.want);
+                failed = failed + 1;
+            }
+        }
+        or {
+            print.printf("example {}: no answer, want {}\n", i, e.want);
+            failed = failed + 1;
+        }
+
+        i = i + 1;
+    }
+
+    ret failed;
+}
+
+# the puzzle's example: with 1, 2 and 3 pinned, light 7 lands at 12,22
+test p02 {
+    val pins: [3][2]i64 = [3][2]i64{
+        [2]i64{11, 20},
+        [2]i64{10, 22},
+        [2]i64{12, 20},
+    };
+    val a: Answer = place(util.view(EXAMPLES_P1[0].input), pins, 7);
+    if (!sel a.text) {
+        print.println("example 0: no answer, want 12,22");
+        ret 1;
+    }
+    if (!str_equals(a.text, "12,22")) {
+        print.printf("example 0: got {} want 12,22\n", a.text);
+        ret 2;
+    }
+}
