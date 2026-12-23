@@ -3,7 +3,7 @@
 
 use A: std.allocator;
 use std.allocator.page;
-use std.filesystem;
+use std.io.stream;
 use std.io.writer;
 use std.system.panic.panic;
 use std.types.bool.bool;
@@ -35,7 +35,7 @@ pub fun view(s: str) View {
 
 # write the bytes of s to stdout
 pub fun show(s: View) {
-    var w: writer.Writer = filesystem.writer(filesystem.STDOUT);
+    var w: writer.Writer = stream.writer(stream.STDOUT);
     writer.write_all(?w, s.data, s.len);
 }
 
