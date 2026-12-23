@@ -57,29 +57,29 @@ simd = "scalarize"
 
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
-version = "^10.6.0"
-pin = "d843fe4a557e64c3f7b11c4a9202605d07a7d4cf"
+version = "^11.0.0"
+pin = "e0f0c11ebc45d0d873631be79ccfefc2a09d21bf"
 
 [dep.fetch]
 git = "https://github.com/briar-systems/mach-fetch"
-version = "^0.1.0"
-pin = "3e4166ae94cbbec85fbea27eaca6cda59810d93d"
+version = "^0.2.0"
+pin = "b2628226a04ef6cf20dcf01fc14ba31611040d1b"
 
 [dep.http]
 git = "https://github.com/briar-systems/mach-http"
-version = "^0.26.0"
-pin = "cec723bee5a91c3848c8d3b32eb8161a834ca376"
+version = "^0.27.0"
+pin = "799930006e289c883de6fa9f5b79454b01e1dca1"
 
 [dep.tls]
 git = "https://github.com/briar-systems/mach-tls"
-version = "^0.19.0"
-pin = "c63a340973e4bdaf12e5edf72c23666a0b8fb2e8"
+version = "^0.20.0"
+pin = "5aa1616b52ba98aa34afaac08b7678e6abfa44d6"
 
 [dep.encoding]
-pin = "09e0bd52ce75b1321651c0fd80cbacafa1744626"
+pin = "db176959068e4957d39ab71e1c5a6d84bc6b63bd"
 
 [dep.pki]
-pin = "00aa1ce6594b9d8c4cc835d1e956403d955f4c19"
+pin = "6117a5b39808402d57b71076533798c2bae0281d"
 
 [dep.crypto]
-pin = "a3da4113ff069871980f95919679f1d7b2fa6c7c"
+pin = "7dbb0693d7af86083b498649c33697486bc247f9"

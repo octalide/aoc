@@ -4,6 +4,7 @@
 # the arguments against and help renders the pages from. read turns a line
 # into a Request, answering help and refusals itself.
 
+use std.io.stream;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -22,7 +23,6 @@ use std.args.Flag;
 use std.args.Parsed;
 use std.args.help;
 use std.collections.slice.Slice;
-use std.filesystem;
 use std.io.writer.Writer;
 use std.print;
 
@@ -144,7 +144,7 @@ fun exit(status: i64) Request {
 # p:   the parsed line
 # ret: the exit status
 fun refuse(p: *Parsed) i64 {
-    var w: Writer = filesystem.writer(filesystem.STDERR);
+    var w: Writer = stream.writer(stream.STDERR);
     print.eprint("aoc: ");
     args.describe(p, ?w);
     print.eprintln("");
@@ -157,7 +157,7 @@ fun refuse(p: *Parsed) i64 {
 # p:   the parsed line
 # ret: 0 when help was asked for, 2 when the line named no command
 fun page(p: *Parsed) i64 {
-    var w: Writer = filesystem.writer(filesystem.STDOUT);
+    var w: Writer = stream.writer(stream.STDOUT);
     help.render(p, ?w, help.terminal_width());
     if (args.given(p, ?F_HELP)) { ret 0; }
 
